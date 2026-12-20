@@ -85,7 +85,8 @@
 ## TD-010 - Release packaging and shell completions
 
 - **Status:** Accepted and implemented (P4); first tagged release pending
-- **Packaging:** A `v*` tag runs `.github/workflows/release.yml` on Ubuntu. It cross-builds
+- **Packaging:** A `v*` tag runs `.github/workflows/release.yml` on Ubuntu 22.04 (older glibc
+  baseline for portable Linux devices and emulators). It cross-builds
   Linux x64, Linux ARM64 (GNU cross linker) and Windows x64 (MinGW), packages each archive
   with README, licence and security policy, writes `SHA256SUMS`, smoke-tests `doctor --json`
   for Linux x64 and Linux ARM64 (QEMU), and creates a GitHub release with `gh`. A manual
