@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use clap::{CommandFactory, Parser, Subcommand};
 use steamhurst::{doctor, redact, VERSION};
 
-/// Steamhurst: a small cross-platform Steam library idler for PC and Linux.
+/// Steamhurst: a small cross-platform Steam library idler for PC and Linux ARM64 devices.
 #[derive(Debug, Parser)]
 #[command(name = "steamhurst", version, about)]
 struct Cli {

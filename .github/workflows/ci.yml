@@ -32,7 +32,7 @@ jobs:
         run: cargo run --locked -- doctor --json
 
   build-linux-arm64:
-    name: Build Linux ARM64
+    name: Build Linux ARM64 (portable)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

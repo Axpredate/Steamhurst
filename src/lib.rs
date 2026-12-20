@@ -1,4 +1,4 @@
-//! Steamhurst: a small cross-platform Steam library idler for PC and Linux.
+//! Steamhurst: a small cross-platform Steam library idler for PC and Linux ARM64 devices.
 
 pub mod doctor;
 pub mod error;

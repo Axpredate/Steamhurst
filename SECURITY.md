@@ -22,7 +22,8 @@ accepts this risk. Steamhurst must reduce avoidable risk:
 
 - Default: OS keyring (Windows Credential Manager, macOS Keychain, Linux Secret Service) when
   available.
-- Fallback for Linux desktops and headless Linux: a local encrypted vault file. A user passphrase is
+- Fallback for devices without a desktop keyring and for headless Linux: a local encrypted
+  vault file. A user passphrase is
   stretched with Argon2id and used with an authenticated cipher (for example XChaCha20-Poly1305).
 - The vault file contains only tokens and non-secret metadata. It never contains the Steam
   password.

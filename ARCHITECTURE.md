@@ -4,7 +4,8 @@
 
 ## Goals
 
-- One small Rust codebase for Windows x64, Linux x64 and Linux ARM64.
+- One small Rust codebase for Windows x64, Linux x64 and Linux ARM64, including portable
+  Linux runtimes and emulators.
 - Low memory and fast start. No webview, browser engine or bundled .NET runtime.
 - Local-first: tokens and settings stay on the user's machine.
 - Safe defaults: no plaintext password storage, no telemetry, explicit approval for risky actions.
@@ -57,6 +58,6 @@ internal interface so commands and tests do not depend on the library's types di
 ## Cross-platform notes
 
 - Core code uses only Rust standard library and cross-platform crates.
-- The Linux ARM64 CLI runs inside a Linux runtime. No Android-only code is needed
-  for the CLI.
+- The Linux ARM64 CLI runs in portable Linux runtimes and emulators. No Android-only code is
+  needed for the CLI. The same build works on other compatible ARM64 Linux environments.
 - The Android wrapper, if built later, will call the same core; it will not fork behaviour.

@@ -1,7 +1,8 @@
 # Steamhurst
 
-A small cross-platform Steam library idler for PCs and Linux. Steamhurst is written in
-Rust and runs as one command-line program on Windows x64, Linux x64 and Linux ARM64.
+A small cross-platform Steam library idler for PCs and Linux ARM64 devices, including
+emulators. Steamhurst is written in Rust and runs as one command-line program on Windows x64,
+Linux x64 and Linux ARM64.
 
 **Status:** P0 foundation only. The current release has the `doctor` command. Steam login,
 card farming, playtime and achievements are planned in [ROADMAP.md](ROADMAP.md) and are not
@@ -30,7 +31,7 @@ The binary is `target/release/steamhurst` (`steamhurst.exe` on Windows).
 
 ## Cross builds
 
-Linux ARM64 is the target used by Linux runtimes:
+Linux ARM64 is for ARM64 devices, portable Linux runtimes and emulators:
 
 ```sh
 rustup target add aarch64-unknown-linux-gnu

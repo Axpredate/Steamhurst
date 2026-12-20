@@ -8,7 +8,7 @@
 | P1 | Steam account login, token vault and library list | Planned |
 | P2 | Card farming and playtime idling | Planned |
 | P3 | Achievements with explicit approval | Planned |
-| P4 | Cross-platform releases for PC and Linux | Planned |
+| P4 | Cross-platform releases for PC and Linux ARM64 | Planned |
 | P5 | Optional Android app wrapper | Planned |
 
 ## P0 - Foundation
@@ -31,8 +31,8 @@ doctor creates only its own data/config folders; no network or account code is p
 - Choose and document the Steam protocol crate (see TD-002). Review its licence and API first.
 - Login with a QR code by default. Password login only when needed, never saved as plaintext.
 - Steam Guard (email, TOTP, mobile confirmation) handling with clear prompts.
-- Encrypted token vault with a passphrase fallback for Linux desktops, where a desktop keyring may
-  not exist. OS keyring when available.
+- Encrypted token vault with a passphrase fallback when no desktop keyring exists, for example
+  on portable Linux devices. OS keyring when available.
 - `steamhurst login`, `steamhurst status`, `steamhurst library [--json]` commands.
 - No password in logs, config, crash output or command history.
 - Tests use a mock transport. CI never logs in to a real Steam account.
@@ -63,10 +63,10 @@ when the account owns eligible cards; network loss reconnects without a tight re
 **Completion criteria:** preview and confirmation flow tested; no achievement changes happen
 without approval; failure reports the exact game and achievement.
 
-## P4 - Releases and PC\/Linux packaging
+## P4 - Releases and portable packaging
 
 - Release binaries for Windows x64, Linux x64 and Linux ARM64.
-- Checksums and simple install notes for Linux desktops.
+- Checksums and simple install notes for Linux ARM64 environments, including emulators.
 - Portable config option and shell completions.
 - Optional import/export of settings without tokens.
 
@@ -75,6 +75,6 @@ published with each release.
 
 ## P5 - Optional Android wrapper
 
-- Thin native Android UI around the Rust core for direct APK install on Linux.
+- Thin native Android UI around the Rust core for direct APK install on Android devices.
 - Foreground service with a clear notification and Android Keystore token storage.
 - Not started until the CLI core is stable.

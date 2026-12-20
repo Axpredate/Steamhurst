@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.80"
 license = "MIT"
-description = "Cross-platform Steam library idler for PC and Linux."
+description = "Cross-platform Steam library idler for PC and Linux ARM64 devices."
 repository = "https://github.com/Axpredate/Steamhurst"
 readme = "README.md"
 

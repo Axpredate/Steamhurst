@@ -1,10 +1,11 @@
 # Technical Decisions
 
-## TD-001 - Rust single codebase for PC and Linux
+## TD-001 - Rust single codebase for PC and Linux ARM64
 
 - **Status:** Accepted
 - **Decision:** Build one Rust core and CLI that compiles for Windows x64, Linux x64 and Linux
-  ARM64. The same code runs on a PC and in Linux desktops.
+  ARM64. The same code runs on a PC and on Linux ARM64 devices, including portable Linux
+  runtimes and emulators.
 - **Reason:** One binary, low memory, no webview or bundled .NET runtime. Rust Steam protocol
   libraries are now available.
 
@@ -33,7 +34,8 @@
 
 - **Status:** Accepted for P1
 - **Decision:** Store only refresh tokens, encrypted at rest. Use the OS keyring when available
-  and an encrypted local file with a user passphrase on Linux desktops or headless Linux. Never save
+  and an encrypted local file with a user passphrase on devices without a desktop keyring or
+  headless Linux. Never save
   the Steam password.
 
 ## TD-006 - No telemetry and no remote project server
