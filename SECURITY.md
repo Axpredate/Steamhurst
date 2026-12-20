@@ -66,8 +66,9 @@ accepts this risk. Steamhurst must reduce avoidable risk:
 - Release archives hold only the binary, README, licence and this policy. They hold no account
   data, state, history or tokens.
 - Each release includes `SHA256SUMS`. Check it before you run a downloaded binary.
-- The release workflow runs only on `v*` tags and uses the repository `GITHUB_TOKEN` with
-  `contents: write` for that job. It does not use Steam credentials.
+- The release workflow runs on `v*` tags and on manual dispatch. Manual runs only build and
+test packages; they have read-only repository permission. Only the tag release job uses
+  `contents: write`. It does not use Steam credentials.
 - The first tagged release is not published yet.
 
 ## Logging and redaction

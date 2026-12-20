@@ -105,7 +105,8 @@ runs on tags `v*` and builds three packages plus `SHA256SUMS`:
 
 Each package has the binary, README, licence and security policy. The workflow smoke-tests
 `doctor --json` for Linux x64 and Linux ARM64 (with QEMU). The Windows x64 smoke test runs in
-CI on a Windows runner. The first tagged release is not published yet.
+CI on a Windows runner. A manual workflow run builds and tests the packages without
+publishing a release. The first tagged release is not published yet.
 
 Linux install steps for ARM64 devices, portable Linux runtimes and emulators:
 

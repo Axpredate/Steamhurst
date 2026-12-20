@@ -53,9 +53,10 @@ A future `config` module can store user defaults. It is not required for the cur
 
 ## Release workflow
 
-`.github/workflows/release.yml` runs on `v*` tags. It cross-builds Linux x64, Linux ARM64 and
-Windows x64 (MinGW), smoke-tests `doctor --json` on Linux x64 and Linux ARM64 (QEMU), packages
-archives with `SHA256SUMS`, and publishes a GitHub release with the workflow token.
+`.github/workflows/release.yml` runs on `v*` tags and on manual dispatch. It cross-builds
+Linux x64, Linux ARM64 and Windows x64 (MinGW), smoke-tests `doctor --json` on Linux x64 and
+Linux ARM64 (QEMU), and packages archives with `SHA256SUMS`. Only a `v*` tag run publishes a
+GitHub release with the workflow token. A manual run uploads build artifacts only.
 - `argon2`, `chacha20poly1305`, `getrandom` and `zeroize` protect the local token vault.
 - `keyring` uses the OS keyring when it is available.
 - `qrcode` renders the Steam QR login link in the terminal.
