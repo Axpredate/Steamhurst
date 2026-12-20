@@ -81,3 +81,18 @@
   change. This is a block list, not a complete database. A later decision can extend it.
 - **Limit:** Unlocking achievements is irreversible from this tool. Live protocol behavior
   must be verified with a real account before P3 is marked verified.
+
+## TD-010 - Release packaging and shell completions
+
+- **Status:** Accepted and implemented (P4); first tagged release pending
+- **Packaging:** A `v*` tag runs `.github/workflows/release.yml` on Ubuntu. It cross-builds
+  Linux x64, Linux ARM64 (GNU cross linker) and Windows x64 (MinGW), packages each archive
+  with README, licence and security policy, writes `SHA256SUMS`, smoke-tests `doctor --json`
+  for Linux x64 and Linux ARM64 (QEMU), and creates a GitHub release with `gh`.
+- **Windows smoke test:** The CI test job runs `doctor --json` on Windows x64 with MSVC. The
+  release workflow does not run the MinGW binary on Windows.
+- **Completions:** `clap_complete` 4.x generates scripts from the clap command definition via
+  `steamhurst completions <shell>`. The crate uses MIT or Apache-2.0.
+- **Portable settings:** Data and config already use `STEAMHURST_DATA_DIR` and
+  `STEAMHURST_CONFIG_DIR`. Settings import/export is deferred because no user settings file
+  exists yet.

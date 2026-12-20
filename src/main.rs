@@ -2,6 +2,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser, Subcommand};
+use clap_complete::Shell;
 use steamhurst::achievements;
 use steamhurst::idle::{self, IdleMode, IdlePlan, IdleStore};
 use steamhurst::steam::{
@@ -67,6 +68,12 @@ enum Commands {
     Achievements {
         #[command(subcommand)]
         command: AchievementCommands,
+    },
+    /// Generate shell completions to standard output.
+    Completions {
+        /// Target shell: bash, elvish, fish, powershell or zsh.
+        #[arg(value_enum)]
+        shell: Shell,
     },
 }
 
@@ -315,6 +322,11 @@ fn prompt_confirmation(prompt: &str) -> Result<String> {
 async fn run(command: Commands) -> Result<ExitCode> {
     match command {
         Commands::Doctor { json } => Ok(print_doctor(&doctor::run(), json)),
+        Commands::Completions { shell } => {
+            let mut command = Cli::command();
+            clap_complete::generate(shell, &mut command, "steamhurst", &mut io::stdout());
+            Ok(ExitCode::SUCCESS)
+        }
         Commands::Login {
             password,
             account,

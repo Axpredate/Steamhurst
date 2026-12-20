@@ -1,6 +1,7 @@
 # Architecture
 
-**Status:** P0, P1, P2 and P3 are implemented. Live account checks are pending.
+**Status:** P0, P1, P2, P3 and P4 packaging are implemented. Live account checks and the first
+tagged release are pending.
 
 ## Goals
 
@@ -48,6 +49,13 @@ A future `config` module can store user defaults. It is not required for the cur
   helpers do not depend on their network types.
 - `prost` encodes the user-stats message structs in `achievements.rs` through the public
   generic request methods in `steam-client-rs`. `steam-enums` supplies message IDs.
+- `clap_complete` generates shell completions from the same clap command definition.
+
+## Release workflow
+
+`.github/workflows/release.yml` runs on `v*` tags. It cross-builds Linux x64, Linux ARM64 and
+Windows x64 (MinGW), smoke-tests `doctor --json` on Linux x64 and Linux ARM64 (QEMU), packages
+archives with `SHA256SUMS`, and publishes a GitHub release with the workflow token.
 - `argon2`, `chacha20poly1305`, `getrandom` and `zeroize` protect the local token vault.
 - `keyring` uses the OS keyring when it is available.
 - `qrcode` renders the Steam QR login link in the terminal.
@@ -66,7 +74,9 @@ A future `config` module can store user defaults. It is not required for the cur
 7. `achievements list` sends `ClientGetUserStats`, parses the schema and lock state and closes
    the session. `achievements unlock` shows the preview, asks for the exact phrase, logs on
    again, re-checks the lock state and sends `ClientStoreUserStats2` in batches.
-8. All errors pass through redaction before they reach the terminal.
+8. `completions <shell>` prints a completion script from the clap definition without network
+   access.
+9. All errors pass through redaction before they reach the terminal.
 
 ## Storage
 

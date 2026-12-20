@@ -1,6 +1,7 @@
 # Security and Safety
 
-**Status:** P1 login and token vault, P2 idling and P3 achievements are implemented.
+**Status:** P1 login and token vault, P2 idling, P3 achievements and P4 release packaging are
+implemented.
 
 ## Scope and risks
 
@@ -59,6 +60,16 @@ accepts this risk. Steamhurst must reduce avoidable risk:
 - A conservative anti-cheat list blocks changes by default. This list is not exhaustive; do not
   assume an unlisted game is safe.
 
+## Releases (implemented)
+
+- The repository stays private until the owner marks the project complete.
+- Release archives hold only the binary, README, licence and this policy. They hold no account
+  data, state, history or tokens.
+- Each release includes `SHA256SUMS`. Check it before you run a downloaded binary.
+- The release workflow runs only on `v*` tags and uses the repository `GITHUB_TOKEN` with
+  `contents: write` for that job. It does not use Steam credentials.
+- The first tagged release is not published yet.
+
 ## Logging and redaction
 
 - URL credentials become `***@` through `redact::redact_url_credentials`.
@@ -71,7 +82,8 @@ accepts this risk. Steamhurst must reduce avoidable risk:
 - TLS is required for all HTTPS and WebSocket endpoints.
 - Steam CM connections use the protocol libraries' encryption.
 - Steam protocol crates are MIT-licensed: `steam-auth-rs`, `steam-client-rs`, `steam-enums`
-  and `prost`. Other dependencies are reviewed for maintenance, licence and size. See TD-002.
+  and `prost`. `clap_complete` uses MIT or Apache-2.0. Other dependencies are reviewed for
+  maintenance, licence and size. See TD-002.
 - No paid API, cloud service or external AI model is required.
 
 ## Reporting a problem

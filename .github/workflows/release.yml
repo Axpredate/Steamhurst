@@ -1,0 +1,96 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build release packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@v2
+      - name: Install cross linkers, zip and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64 zip qemu-user-static
+      - name: Build release binaries
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --target x86_64-unknown-linux-gnu
+          cargo build --locked --release --target aarch64-unknown-linux-gnu
+          cargo build --locked --release --target x86_64-pc-windows-gnu
+      - name: Smoke test Linux x64 binary
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          STEAMHURST_DATA_DIR="$tmp/data" STEAMHURST_CONFIG_DIR="$tmp/config" \
+            ./target/x86_64-unknown-linux-gnu/release/steamhurst doctor --json
+      - name: Smoke test Linux ARM64 binary
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          STEAMHURST_DATA_DIR="$tmp/data" STEAMHURST_CONFIG_DIR="$tmp/config" \
+            qemu-aarch64-static -L /usr/aarch64-linux-gnu \
+            ./target/aarch64-unknown-linux-gnu/release/steamhurst doctor --json
+      - name: Package release files
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          package_linux() {
+            name="$1"
+            target="$2"
+            dir="dist/$name"
+            rm -rf "$dir"
+            mkdir -p "$dir"
+            cp "target/$target/release/steamhurst" "$dir/steamhurst"
+            cp README.md LICENSE SECURITY.md "$dir/"
+            tar -C dist -czf "dist/$name.tar.gz" "$name"
+            rm -rf "$dir"
+          }
+          package_linux steamhurst-linux-x64 x86_64-unknown-linux-gnu
+          package_linux steamhurst-linux-arm64 aarch64-unknown-linux-gnu
+          dir="dist/steamhurst-windows-x64"
+          rm -rf "$dir"
+          mkdir -p "$dir"
+          cp target/x86_64-pc-windows-gnu/release/steamhurst.exe "$dir/steamhurst.exe"
+          cp README.md LICENSE SECURITY.md "$dir/"
+          (cd dist && zip -qr steamhurst-windows-x64.zip steamhurst-windows-x64)
+          rm -rf "$dir"
+          (cd dist && sha256sum *.tar.gz *.zip > SHA256SUMS)
+          cat dist/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: steamhurst-release
+          path: dist/*
+
+  release:
+    name: Publish GitHub release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: steamhurst-release
+          path: dist
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist
+          gh release create "$GITHUB_REF_NAME" ./* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Steamhurst $GITHUB_REF_NAME" \
+            --generate-notes \
+            --verify-tag

@@ -4,6 +4,14 @@ All notable changes to Steamhurst are recorded here.
 
 ## [Unreleased]
 
+### Added - P4 release packaging and shell completions
+
+- `.github/workflows/release.yml` for `v*` tags: Linux x64, Linux ARM64 and Windows x64
+  packages, `SHA256SUMS`, `doctor --json` smoke tests for Linux x64 and Linux ARM64 (QEMU), and
+  a GitHub release. Windows x64 smoke tests run in CI. First tagged release is pending.
+- `steamhurst completions <bash|elvish|fish|powershell|zsh>`.
+- README install steps, checksum checks and Linux ARM64 portable notes.
+
 ### Added - P2 card farming and playtime idling
 
 - `steamhurst idle start`, `idle status`, `idle stop` and `idle history` commands with JSON

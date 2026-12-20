@@ -5,9 +5,10 @@ emulators. Steamhurst is written in Rust and runs as one command-line program on
 Linux x64 and Linux ARM64. It is a standalone project and is not part of a wider platform or
 ecosystem.
 
-**Status:** P2 and P3 are implemented. Commands: `login`, `status`, `library`, `logout`, `idle`,
-`achievements` and `doctor`. Live account checks for idling and achievements are still needed.
-See [ROADMAP.md](ROADMAP.md).
+**Status:** P2, P3 and P4 packaging are implemented. Commands: `login`, `status`, `library`,
+`logout`, `idle`, `achievements`, `completions` and `doctor`. Live account checks for idling and
+achievements and the first tagged release are still pending. The repository stays private
+until the owner marks the project complete. See [ROADMAP.md](ROADMAP.md).
 
 > Steamhurst is not made, endorsed or supported by Valve. Automated Steam idling can conflict
 > with Steam's rules and may put an account at risk. Use it only with your own account and at
@@ -49,6 +50,8 @@ steamhurst idle history [--json]     # recent local idle records
 
 steamhurst achievements list 440 [--json]
 steamhurst achievements unlock 440 --id ACH_NAME [--id ACH_OTHER]
+
+steamhurst completions bash          # print shell completions to stdout
 ```
 
 `login` uses a QR code by default. Password login supports Steam Guard email codes, mobile
@@ -90,6 +93,42 @@ off before exit.
   Team Fortress 2, Dota 2, Counter-Strike 2, Rust, Rainbow Six Siege, Helldivers 2, PUBG,
   Destiny 2, Apex Legends, Naraka: Bladepoint, Elden Ring and ARK: Survival Ascended.
 - Achievement changes can be permanent. Use this only on your own account.
+
+## Releases and install
+
+The repository stays private until the owner marks the project complete. The release workflow
+runs on tags `v*` and builds three packages plus `SHA256SUMS`:
+
+- `steamhurst-windows-x64.zip`
+- `steamhurst-linux-x64.tar.gz`
+- `steamhurst-linux-arm64.tar.gz`
+
+Each package has the binary, README, licence and security policy. The workflow smoke-tests
+`doctor --json` for Linux x64 and Linux ARM64 (with QEMU). The Windows x64 smoke test runs in
+CI on a Windows runner. The first tagged release is not published yet.
+
+Linux install steps for ARM64 devices, portable Linux runtimes and emulators:
+
+```sh
+sha256sum -c SHA256SUMS
+tar -xzf steamhurst-linux-arm64.tar.gz
+chmod +x steamhurst-linux-arm64/steamhurst
+./steamhurst-linux-arm64/steamhurst doctor --json
+```
+
+For a portable setup, point `STEAMHURST_DATA_DIR` and `STEAMHURST_CONFIG_DIR` at folders on
+the portable drive.
+
+## Shell completions
+
+```sh
+steamhurst completions bash
+steamhurst completions zsh
+steamhurst completions fish
+steamhurst completions powershell
+```
+
+Write the output to your shell's completion folder.
 
 ## Cross builds
 

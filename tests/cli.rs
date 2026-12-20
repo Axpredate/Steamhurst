@@ -68,7 +68,26 @@ fn no_command_prints_help() {
     assert!(text.contains("library"));
     assert!(text.contains("idle"));
     assert!(text.contains("achievements"));
+    assert!(text.contains("completions"));
     assert!(text.contains("Steamhurst"));
+}
+
+#[test]
+fn completions_generate_for_supported_shells() {
+    for shell in ["bash", "elvish", "fish", "powershell", "zsh"] {
+        let output = bin()
+            .args(["completions", shell])
+            .output()
+            .expect("run completions");
+        assert!(output.status.success(), "shell {shell}");
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains("steamhurst"), "shell {shell}");
+    }
+    let bad = bin()
+        .args(["completions", "unknown-shell"])
+        .output()
+        .expect("run completions");
+    assert!(!bad.status.success());
 }
 
 #[test]

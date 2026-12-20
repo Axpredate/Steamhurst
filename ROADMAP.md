@@ -1,7 +1,8 @@
 # Roadmap
 
-**Status:** P0, P1, P2 and P3 are implemented. P1, P2 and P3 need manual checks on a real
-account.
+**Status:** P0, P1, P2, P3 and P4 packaging are implemented. P1, P2 and P3 need manual checks
+on a real account. The first tagged P4 release is pending. The repository stays private until
+the owner marks the project complete.
 
 | Phase | Goal | Status |
 |---|---|---|
@@ -9,8 +10,8 @@ account.
 | P1 | Steam account login, token vault and library list | Implemented; live account test pending |
 | P2 | Card farming and playtime idling | Implemented; live account test pending |
 | P3 | Achievements with explicit approval | Implemented; live account test pending |
-| P4 | Cross-platform releases for PC and Linux ARM64 | Planned |
-| P5 | Optional Android app wrapper | Planned |
+| P4 | Cross-platform releases for PC and Linux ARM64 | Implemented; first tagged release pending |
+| P5 | Optional Android app wrapper | Not started |
 
 ## P0 - Foundation
 
@@ -86,13 +87,21 @@ Steamhurst.
 
 ## P4 - Releases and portable packaging
 
-- Release binaries for Windows x64, Linux x64 and Linux ARM64.
-- Checksums and simple install notes for Linux ARM64 environments, including emulators.
-- Portable config option and shell completions.
-- Optional import/export of settings without tokens.
+**Status:** Implemented; first tagged release pending.
+
+- `.github/workflows/release.yml` runs on tags `v*`. It builds Linux x64, Linux ARM64 (GNU
+  cross linker) and Windows x64 (MinGW), packages each with README, licence and security policy,
+  writes `SHA256SUMS`, smoke-tests `doctor --json` for Linux x64 and Linux ARM64 (QEMU), and
+  creates a GitHub release. The Windows x64 smoke test runs in the CI test job.
+- `steamhurst completions <bash|elvish|fish|powershell|zsh>` prints shell completions.
+- Portable data and config use `STEAMHURST_DATA_DIR` and `STEAMHURST_CONFIG_DIR` (TD-004).
+- Settings import/export is deferred: Steamhurst has no user settings file yet. Idle state and
+  history are local records, not settings, and contain no tokens.
+- Install notes cover checksum checks and Linux ARM64 devices, portable runtimes and emulators.
 
 **Completion criteria:** all three binaries run `doctor` and pass a smoke test; checksums are
-published with each release.
+published with each release. CI covers Windows x64; the release workflow adds Linux x64 and
+ARM64 smoke tests. The first tag must confirm all release jobs.
 
 ## P5 - Optional Android wrapper
 

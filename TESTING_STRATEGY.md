@@ -1,6 +1,6 @@
 # Testing Strategy
 
-**Status:** P0, P1, P2 and P3 are implemented.
+**Status:** P0, P1, P2, P3 and P4 packaging are implemented.
 
 ## Principles
 
@@ -28,12 +28,13 @@
   across batches, bit range check, protobuf round trips, store response errors and anti-cheat
   blocking.
 - `main.rs`: clap CLI definition is valid.
-- `tests/cli.rs` (10 tests): `--version`, `doctor --json` with temporary overridden folders,
-  help output, `status`/`logout` without a session, idle empty status/history/stop, idle plan
-  validation before login, saved idle state stop flag, and offline achievement errors. These
-  subprocess tests do not contact Steam.
+- `tests/cli.rs` (11 tests): `--version`, `doctor --json` with temporary overridden folders,
+  help output, shell completions for all supported shells and rejection of an unknown shell,
+  `status`/`logout` without a session, idle empty status/history/stop, idle plan validation
+  before login, saved idle state stop flag, and offline achievement errors. These subprocess
+  tests do not contact Steam.
 
-Current total: 33 library tests, 1 main test and 10 CLI tests (44 tests).
+Current total: 33 library tests, 1 main test and 11 CLI tests (45 tests).
 
 A temporary local check also parsed a captured 46-achievement schema from Steam. That fixture
 is not committed.
@@ -65,6 +66,11 @@ can be permanent, so use a test-safe game and small list.
 
 ## CI and publication checks
 
-- Cross-build jobs: Linux x64, Linux ARM64 and Windows x64.
+- CI tests and clippy run on Windows and Linux; `doctor --json` runs on both. Build jobs cover
+  Linux ARM64; release packaging covers Linux x64, Linux ARM64 and Windows x64.
 - Publication check rejects tracked private planning files and personal profile paths.
 - CI never logs in to Steam or changes an account.
+- Release workflow YAML was parsed locally. The workflow itself is not run until the first
+  `v*` tag; that run must confirm Linux x64 and ARM64 `doctor --json` smoke tests and checksum
+  files. The Windows x64 `doctor` smoke test runs in the CI test job.
+- The repository stays private until the owner marks the project complete.
