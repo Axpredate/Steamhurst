@@ -70,7 +70,12 @@ can be permanent, so use a test-safe game and small list.
   Linux ARM64; release packaging covers Linux x64, Linux ARM64 and Windows x64.
 - Publication check rejects tracked private planning files and personal profile paths.
 - CI never logs in to Steam or changes an account.
-- Release workflow YAML was parsed locally. The workflow itself is not run until the first
-  `v*` tag; that run must confirm Linux x64 and ARM64 `doctor --json` smoke tests and checksum
-  files. The Windows x64 `doctor` smoke test runs in the CI test job.
+- Release workflow YAML was parsed locally. Manual dispatch run `50679336122` passed: it built
+  all three packages, ran `doctor --json` smoke tests for Linux x64 and Linux ARM64 (QEMU),
+  and wrote `SHA256SUMS`. The downloaded artifact had the three archives, README, licence and
+  security policy. All three checksums matched. The release job was skipped as expected.
+- The Windows x64 package contains the MinGW release binary. CI runs the `doctor --json`
+  smoke test for the Windows x64 MSVC test binary; the packaged MinGW binary is not executed
+  by automation yet. A `v*` tag run must still confirm the publish job and a manual install
+  check on each target.
 - The repository stays private until the owner marks the project complete.

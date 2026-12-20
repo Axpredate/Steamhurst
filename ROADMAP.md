@@ -87,12 +87,14 @@ Steamhurst.
 
 ## P4 - Releases and portable packaging
 
-**Status:** Implemented; first tagged release pending.
+**Status:** Implemented; manual release build passed; first tagged release pending.
 
-- `.github/workflows/release.yml` runs on tags `v*`. It builds Linux x64, Linux ARM64 (GNU
-  cross linker) and Windows x64 (MinGW), packages each with README, licence and security policy,
-  writes `SHA256SUMS`, smoke-tests `doctor --json` for Linux x64 and Linux ARM64 (QEMU), and
-  creates a GitHub release. The Windows x64 smoke test runs in the CI test job.
+- `.github/workflows/release.yml` runs on tags `v*` and manual dispatch. It builds on Ubuntu
+  22.04 for an older glibc baseline: Linux x64, Linux ARM64 (GNU cross linker) and Windows x64
+  (MinGW). It packages each with README, licence and security policy, writes `SHA256SUMS`,
+  smoke-tests `doctor --json` for Linux x64 and Linux ARM64 (QEMU), and on a tag creates a
+  GitHub release. Manual dispatch builds and tests only. The Windows x64 smoke test runs in
+  the CI test job.
 - `steamhurst completions <bash|elvish|fish|powershell|zsh>` prints shell completions.
 - Portable data and config use `STEAMHURST_DATA_DIR` and `STEAMHURST_CONFIG_DIR` (TD-004).
 - Settings import/export is deferred: Steamhurst has no user settings file yet. Idle state and
@@ -100,8 +102,9 @@ Steamhurst.
 - Install notes cover checksum checks and Linux ARM64 devices, portable runtimes and emulators.
 
 **Completion criteria:** all three binaries run `doctor` and pass a smoke test; checksums are
-published with each release. CI covers Windows x64; the release workflow adds Linux x64 and
-ARM64 smoke tests. The first tag must confirm all release jobs.
+published with each release. Manual run `50679336122` built and verified all three archives
+and their checksums. Linux x64 and ARM64 smoke tests passed. CI covers Windows x64. The first
+tag must confirm the publish job; the packaged Windows MinGW binary needs one manual run.
 
 ## P5 - Optional Android wrapper
 
