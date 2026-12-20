@@ -1,0 +1,32 @@
+# Private workspace records (never publish)
+SESSION_LOG.md
+PROJECT_OVERVIEW.md
+PROJECT_PLAN.md
+*.session.md
+
+# Local Steamhurst runtime data and user configuration
+.steamhurst/
+.env
+.env.*
+!.env.example
+data/
+runtime/
+logs/
+
+# Secrets and local token files
+*.token
+*.key
+*.pem
+secrets/
+credentials/
+
+# Rust build outputs
+/target/
+**/*.rs.bk
+*.pdb
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

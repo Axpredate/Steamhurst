@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --locked
+      - name: Doctor JSON
+        run: cargo run --locked -- doctor --json
+
+  build-linux-arm64:
+    name: Build Linux ARM64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+      - name: Install ARM64 linker
+        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
+      - name: Build
+        run: cargo build --locked --release --target aarch64-unknown-linux-gnu
+      - uses: actions/upload-artifact@v4
+        with:
+          name: steamhurst-linux-arm64
+          path: target/aarch64-unknown-linux-gnu/release/steamhurst
+
+  publication-check:
+    name: Publication check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Private files must not be tracked
+        run: |
+          set -euo pipefail
+          bad=$(git ls-files | grep -E '^(SESSION_LOG\.md|PROJECT_OVERVIEW\.md|PROJECT_PLAN\.md|\.env$)' || true)
+          if [ -n "$bad" ]; then
+            echo "Private workspace files are tracked:"
+            echo "$bad"
+            exit 1
+          fi
+      - name: No personal workspace paths in tracked files
+        run: |
+          set -euo pipefail
+          if git grep -n -I -E 'AI-Projects-Workspace|[A-Za-z]:\\\\Users\\\\' -- . ':!Cargo.lock' ':!.github/workflows/ci.yml'; then
+            echo "Local personal path pattern found in tracked files"
+            exit 1
+          fi

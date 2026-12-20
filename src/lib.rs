@@ -1,0 +1,11 @@
+//! Steamhurst: a small cross-platform Steam library idler for PC and Linux.
+
+pub mod doctor;
+pub mod error;
+pub mod paths;
+pub mod redact;
+
+pub use error::{Result, SteamhurstError};
+
+/// Package version reported by the CLI and doctor command.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
