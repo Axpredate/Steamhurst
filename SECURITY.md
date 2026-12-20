@@ -1,6 +1,6 @@
 # Security and Safety
 
-**Status:** P1 login and token vault are implemented. Idling and achievements are not.
+**Status:** P1 login and token vault, P2 idling and P3 achievements are implemented.
 
 ## Scope and risks
 
@@ -16,6 +16,7 @@ accepts this risk. Steamhurst must reduce avoidable risk:
 - Never send telemetry or account data to a project server. There is no project server.
 - Never run game executables or touch anti-cheat protected games.
 - Ask before achievement changes and show the exact game and achievements.
+- Block achievement changes by default for known anti-cheat games.
 - Pace requests and back off on errors; never loop tightly after a failure.
 - Stop cleanly so Steam no longer shows the account as playing.
 
@@ -35,6 +36,29 @@ accepts this risk. Steamhurst must reduce avoidable risk:
   the backend name, account name and Steam ID. `logout` removes both.
 - Failed keyring calls fall back to the encrypted vault file.
 
+## Idling (implemented)
+
+- `idle start` sends only the Steam playing status through `games_played`. It never launches game
+  executables and never touches game files.
+- Card rotations use random gaps of up to 20 percent around the base interval. Playing status
+  refreshes every 15 to 30 minutes.
+- Reconnects back off from 5 seconds up to 300 seconds and stop when `idle stop` asks or the
+  duration ends.
+- Stop, Ctrl+C, duration end and unrecoverable errors clear the playing status and log off.
+- `idle_state.json`, `idle_stop.flag` and `idle_history.jsonl` contain app IDs, times and status
+  only. They never contain tokens.
+
+## Achievements (implemented)
+
+- Reads use `ClientGetUserStats`. Changes use `ClientStoreUserStats2` with `explicit_reset`
+  false and only set bits for the confirmed achievements.
+- A preview lists the game and every selected achievement before confirmation.
+- Interactive confirmation requires the exact phrase `UNLOCK <app_id> <names>`. `--yes` is the
+  explicit non-interactive approval path. The lock state is checked again before sending.
+- Batches default to 5 and are limited to 1 to 10. Errors report the game and batch items.
+- A conservative anti-cheat list blocks changes by default. This list is not exhaustive; do not
+  assume an unlisted game is safe.
+
 ## Logging and redaction
 
 - URL credentials become `***@` through `redact::redact_url_credentials`.
@@ -46,8 +70,8 @@ accepts this risk. Steamhurst must reduce avoidable risk:
 
 - TLS is required for all HTTPS and WebSocket endpoints.
 - Steam CM connections use the protocol libraries' encryption.
-- P1 uses the MIT-licensed `steam-auth-rs` and `steam-client-rs` crates. Other dependencies
-  are reviewed for maintenance, licence and size. See TD-002.
+- Steam protocol crates are MIT-licensed: `steam-auth-rs`, `steam-client-rs`, `steam-enums`
+  and `prost`. Other dependencies are reviewed for maintenance, licence and size. See TD-002.
 - No paid API, cloud service or external AI model is required.
 
 ## Reporting a problem

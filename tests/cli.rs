@@ -66,6 +66,8 @@ fn no_command_prints_help() {
     assert!(text.contains("doctor"));
     assert!(text.contains("login"));
     assert!(text.contains("library"));
+    assert!(text.contains("idle"));
+    assert!(text.contains("achievements"));
     assert!(text.contains("Steamhurst"));
 }
 
@@ -95,5 +97,145 @@ fn logout_without_session_is_clean() {
         serde_json::from_slice(&output.stdout).expect("valid logout JSON");
     assert_eq!(value["logged_out"], true);
     assert_eq!(value["had_session"], false);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn idle_status_and_history_are_empty_offline() {
+    let root = test_root("idle-empty");
+    let status = isolated_bin(&root)
+        .args(["idle", "status", "--json"])
+        .output()
+        .expect("run idle status");
+    assert!(status.status.success());
+    let value: serde_json::Value =
+        serde_json::from_slice(&status.stdout).expect("valid idle status JSON");
+    assert_eq!(value["running"], false);
+    assert!(value["state"].is_null());
+
+    let history = isolated_bin(&root)
+        .args(["idle", "history", "--json"])
+        .output()
+        .expect("run idle history");
+    assert!(history.status.success());
+    let records: serde_json::Value =
+        serde_json::from_slice(&history.stdout).expect("valid idle history JSON");
+    assert_eq!(records.as_array().expect("array").len(), 0);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn idle_stop_without_session_is_clean() {
+    let root = test_root("idle-stop");
+    let output = isolated_bin(&root)
+        .args(["idle", "stop", "--json"])
+        .output()
+        .expect("run idle stop");
+    assert!(output.status.success());
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("valid idle stop JSON");
+    assert_eq!(value["stop_requested"], false);
+    assert_eq!(value["running"], false);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn idle_start_validates_plan_before_login() {
+    let root = test_root("idle-plan");
+    let output = isolated_bin(&root)
+        .args(["idle", "start", "--mode", "playtime"])
+        .output()
+        .expect("run idle start");
+    assert!(!output.status.success());
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(text.contains("--app") || text.contains("APP_ID"));
+
+    let output = isolated_bin(&root)
+        .args(["idle", "start", "--app", "440"])
+        .output()
+        .expect("run idle start");
+    assert!(!output.status.success());
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(text.contains("Not logged in"));
+    assert!(text.contains("steamhurst login"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn idle_status_reads_saved_state_and_stop_writes_flag() {
+    let root = test_root("idle-state");
+    let data = root.join("data");
+    std::fs::create_dir_all(&data).expect("create data dir");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("time")
+        .as_secs();
+    let state = serde_json::json!({
+        "pid": 4242,
+        "mode": "cards",
+        "apps": [440, 570],
+        "current_apps": [440],
+        "started_at": now.saturating_sub(10),
+        "updated_at": now,
+        "ends_at": null,
+        "status": "running"
+    });
+    std::fs::write(data.join("idle_state.json"), state.to_string()).expect("write state");
+
+    let status = isolated_bin(&root)
+        .args(["idle", "status", "--json"])
+        .output()
+        .expect("run idle status");
+    assert!(status.status.success());
+    let value: serde_json::Value =
+        serde_json::from_slice(&status.stdout).expect("valid status JSON");
+    assert_eq!(value["running"], true);
+    assert_eq!(value["state"]["pid"], 4242);
+
+    let stop = isolated_bin(&root)
+        .args(["idle", "stop", "--json"])
+        .output()
+        .expect("run idle stop");
+    assert!(stop.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&stop.stdout).expect("valid stop JSON");
+    assert_eq!(value["stop_requested"], true);
+    assert_eq!(value["pid"], 4242);
+    assert!(data.join("idle_stop.flag").is_file());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn achievements_commands_fail_cleanly_offline() {
+    let root = test_root("achievements");
+    let list = isolated_bin(&root)
+        .args(["achievements", "list", "4000"])
+        .output()
+        .expect("run achievements list");
+    assert!(!list.status.success());
+    assert!(String::from_utf8_lossy(&list.stderr).contains("Not logged in"));
+
+    let blocked = isolated_bin(&root)
+        .args(["achievements", "unlock", "730", "--id", "ACH_TEST", "--yes"])
+        .output()
+        .expect("run achievements unlock");
+    assert!(!blocked.status.success());
+    let text = String::from_utf8_lossy(&blocked.stderr);
+    assert!(text.contains("anti-cheat"));
+
+    let bad_batch = isolated_bin(&root)
+        .args([
+            "achievements",
+            "unlock",
+            "4000",
+            "--id",
+            "ACH_TEST",
+            "--batch-size",
+            "0",
+        ])
+        .output()
+        .expect("run achievements unlock");
+    assert!(!bad_batch.status.success());
+    let text = String::from_utf8_lossy(&bad_batch.stderr);
+    assert!(text.contains("batch size"));
     let _ = std::fs::remove_dir_all(&root);
 }

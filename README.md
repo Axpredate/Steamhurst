@@ -5,9 +5,9 @@ emulators. Steamhurst is written in Rust and runs as one command-line program on
 Linux x64 and Linux ARM64. It is a standalone project and is not part of a wider platform or
 ecosystem.
 
-**Status:** P1. Commands: `login`, `status`, `library`, `logout` and `doctor`. Card farming,
-playtime idling and achievements are planned in [ROADMAP.md](ROADMAP.md) and are not
-implemented yet.
+**Status:** P2 and P3 are implemented. Commands: `login`, `status`, `library`, `logout`, `idle`,
+`achievements` and `doctor`. Live account checks for idling and achievements are still needed.
+See [ROADMAP.md](ROADMAP.md).
 
 > Steamhurst is not made, endorsed or supported by Valve. Automated Steam idling can conflict
 > with Steam's rules and may put an account at risk. Use it only with your own account and at
@@ -40,6 +40,15 @@ steamhurst status [--json]           # check the saved token with a live Steam c
 steamhurst library [--json]          # list owned games, sorted by name
 steamhurst logout [--json]           # remove the saved session from this computer
 steamhurst doctor [--json]           # check local folders; never contacts Steam
+
+steamhurst idle start --app 440 --mode cards
+steamhurst idle start --app 440 --app 570 --mode playtime --duration-minutes 120
+steamhurst idle status [--json]      # read local state; no Steam connection
+steamhurst idle stop [--json]        # ask a running session to stop cleanly
+steamhurst idle history [--json]     # recent local idle records
+
+steamhurst achievements list 440 [--json]
+steamhurst achievements unlock 440 --id ACH_NAME [--id ACH_OTHER]
 ```
 
 `login` uses a QR code by default. Password login supports Steam Guard email codes, mobile
@@ -53,6 +62,34 @@ saves only a refresh token and an optional Steam Guard machine token.
 - If the keyring is missing (for example on a portable Linux runtime), Steamhurst uses a local
   encrypted vault file with a passphrase. The file uses Argon2id and XChaCha20-Poly1305.
 - Use `steamhurst login --no-keyring` to force the encrypted file vault.
+
+### Idling
+
+`idle start` runs in the foreground until the duration ends, `steamhurst idle stop` is run from
+another terminal, or Ctrl+C is pressed. The playing status is always cleared and the client logs
+off before exit.
+
+- `--mode cards` idles one selected game at a time. It rotates through the `--app` list with
+  random gaps around `--rotate-minutes` (default 30 minutes).
+- `--mode playtime` shows up to 32 selected games as playing together.
+- The playing status refreshes every 15 to 30 minutes. Connection loss retries with backoff from
+  5 seconds up to 300 seconds and does not retry tightly.
+- State and history are written to the data folder: `idle_state.json`, `idle_stop.flag` and
+  `idle_history.jsonl`. They contain no tokens.
+- Card drop counts are not read from Steam yet; card mode uses time-based rotation.
+
+### Achievements
+
+- `achievements list <APP_ID>` reads the achievement schema and lock state. It changes nothing.
+- `achievements unlock <APP_ID> --id NAME` shows a preview with the game name and exact
+  achievements, then asks you to type `UNLOCK <app_id> <name1>,<name2>`. `--yes` skips the typed
+  phrase for scripts. The live lock state is checked again before any change.
+- Unlocks are sent in batches of 5 by default (limit 1 to 10). Steam errors report the game and
+  exact achievements in the failed batch.
+- Achievement changes are blocked by default for a conservative list of anti-cheat games:
+  Team Fortress 2, Dota 2, Counter-Strike 2, Rust, Rainbow Six Siege, Helldivers 2, PUBG,
+  Destiny 2, Apex Legends, Naraka: Bladepoint, Elden Ring and ARK: Survival Ascended.
+- Achievement changes can be permanent. Use this only on your own account.
 
 ## Cross builds
 

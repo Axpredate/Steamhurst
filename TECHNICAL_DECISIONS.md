@@ -22,9 +22,10 @@
 - **Containment:** The crates are used only in `steam.rs` and `library.rs` helpers. Commands
   use Steamhurst types (`Session`, `LibraryGame`, `LibraryReport`). This keeps a later switch
   possible.
-- **Limit:** `steam-client-rs` does not expose the official Steam user-stats service. P3 can
-  use its generic unified/protobuf request methods with additional message definitions, or a
-  protocol layer can replace this dependency if needed.
+- **Limit and P3 update:** `steam-client-rs` does not expose the legacy user-stats service.
+  P3 defines the needed `prost` message structs locally and sends `ClientGetUserStats` and
+  `ClientStoreUserStats2` through its public `send_request_and_wait`. `steam-enums` supplies
+  the message IDs. No protocol crate change was needed. Live verification is still pending.
 
 ## TD-003 - CLI first, native Android wrapper later
 
@@ -56,3 +57,27 @@
 - **Status:** Accepted and implemented
 - **Decision:** URL credentials are masked and control characters are removed before text
   reaches logs or errors. Secret fields in `Session` are redacted in `Debug` output.
+
+## TD-008 - Idle pacing and local state
+
+- **Status:** Accepted and implemented (P2)
+- **Decision:** Idling uses Steam's `games_played` status. Card mode idles one game at a time and
+  rotates with random gaps of up to 20 percent around the base interval (default 30 minutes).
+  Playtime mode sends up to 32 selected apps together. Playing status refreshes every 15 to 30
+  minutes. Reconnects back off from 5 to 300 seconds.
+- **State:** `idle_state.json` holds PID, mode, app IDs, current apps, times, status and last
+  error. `idle_stop.flag` requests a clean stop. `idle_history.jsonl` stores finished spans.
+  None contain tokens. Files use private permissions where the OS supports them.
+- **Limit:** Card drop counts are not read from Steam yet. Card mode uses time-based rotation.
+
+## TD-009 - Achievement confirmation, batching and anti-cheat block
+
+- **Status:** Accepted and implemented (P3)
+- **Decision:** Achievement changes require a preview naming the game and every selected
+  achievement plus the exact typed phrase `UNLOCK <app_id> <names>`, or explicit `--yes`.
+  The live lock state is checked again before sending. Changes go in batches of 1 to 10
+  (default 5) with only the confirmed achievement bits set; `explicit_reset` stays false.
+- **Anti-cheat:** A conservative built-in list of anti-cheat games is refused before any
+  change. This is a block list, not a complete database. A later decision can extend it.
+- **Limit:** Unlocking achievements is irreversible from this tool. Live protocol behavior
+  must be verified with a real account before P3 is marked verified.

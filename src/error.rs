@@ -15,6 +15,10 @@ pub enum SteamhurstError {
     Login(String),
     #[error("Steam error: {0}")]
     Steam(String),
+    #[error("Idle error: {0}")]
+    Idle(String),
+    #[error("Achievement error: {0}")]
+    Achievement(String),
     #[error("{0}")]
     Message(String),
 }

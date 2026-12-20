@@ -1,13 +1,14 @@
 # Roadmap
 
-**Status:** P0 and P1 are implemented. P1 needs a manual login test on a real account.
+**Status:** P0, P1, P2 and P3 are implemented. P1, P2 and P3 need manual checks on a real
+account.
 
 | Phase | Goal | Status |
 |---|---|---|
 | P0 | Foundation: Rust CLI, local folders, doctor, redaction, tests and CI | Complete |
 | P1 | Steam account login, token vault and library list | Implemented; live account test pending |
-| P2 | Card farming and playtime idling | Planned |
-| P3 | Achievements with explicit approval | Planned |
+| P2 | Card farming and playtime idling | Implemented; live account test pending |
+| P3 | Achievements with explicit approval | Implemented; live account test pending |
 | P4 | Cross-platform releases for PC and Linux ARM64 | Planned |
 | P5 | Optional Android app wrapper | Planned |
 
@@ -47,25 +48,41 @@ account on each target. A QR session start was tested against the live Steam aut
 
 ## P2 - Card farming and playtime
 
-- Select games to idle, start and stop from the CLI, and show live status.
-- Card farming order and playtime mode with safe request limits and random gaps.
-- Stop cleanly so Steam shows the account as offline or not playing.
-- No hidden launching of game executables and no interaction with anti-cheat games.
-- Tests cover scheduling, stop/resume, rate limits and failure recovery.
+**Status:** Implemented. Live account check pending.
 
-**Completion criteria:** idle a chosen game and stop on all targets; card drops are detected
-when the account owns eligible cards; network loss reconnects without a tight retry loop.
+- `idle start`, `idle status`, `idle stop` and `idle history` commands with JSON output.
+- Card mode idles one game at a time and rotates in order with random gaps around the base
+  interval. Playtime mode shows up to 32 selected games together.
+- Safe pacing: 15 to 30 minute playing heartbeats, randomised card rotation, reconnect backoff
+  from 5 seconds up to 300 seconds and no tight retry loop.
+- Clean stop on duration end, `idle stop`, Ctrl+C or an unrecoverable error. Stop clears the
+  playing status and logs off.
+- Local state and JSONL history in the data folder; no tokens are stored there.
+- Tests cover the scheduler, rotation bounds, duration end, backoff, state/history files and
+  offline CLI paths.
+
+**Remaining verification:** idle a chosen game and stop cleanly on each target. Card drop
+counts are not read from Steam yet, so card mode uses time-based rotation. Network loss recovery
+needs one live check.
 
 ## P3 - Achievements
 
-- List achievements and lock state for owned games.
-- Unlock only after an explicit confirmation that names the game and achievements.
-- Bounded batches with pause and stop controls.
-- Never unlock achievements in games protected by anti-cheat unless the owner explicitly
-  accepts the risk in a later decision.
+**Status:** Implemented. Live account check pending.
 
-**Completion criteria:** preview and confirmation flow tested; no achievement changes happen
-without approval; failure reports the exact game and achievement.
+- `achievements list <APP_ID>` reads the Steam schema, definitions and lock state.
+- `achievements unlock <APP_ID> --id NAME` shows the game and exact achievements, requires the
+  typed phrase `UNLOCK <app_id> <names>`, and supports `--yes` for explicit script approval.
+- Lock state is checked again after confirmation; batches default to 5 and are limited to 10.
+- Store failures report the game and exact achievements in the failed batch (result code,
+  failed stat IDs or out-of-date stats).
+- Anti-cheat games on a conservative built-in list are refused before any change.
+- Tests cover schema parsing (including a real captured schema shape), lock joining, selection,
+  confirmation binding, bitfield building across batches, protobuf round trips, response errors
+  and anti-cheat blocking.
+
+**Remaining verification:** list achievements on a real account; test one safe unlock with the
+interactive phrase and one failed/blocked path. Achievement changes cannot be undone from
+Steamhurst.
 
 ## P4 - Releases and portable packaging
 

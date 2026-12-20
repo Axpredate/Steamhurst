@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::{self, Write};
+use std::process;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -10,12 +11,21 @@ use steam_auth::{
     LoginSessionOptions, PollResult, SessionError,
 };
 use steam_client::{
-    AppInfoData, AppInfoRequest, AppsEvent, ConnectionEvent, LicenseEntry, LogOnDetails,
+    AppInfoData, AppInfoRequest, AppsEvent, AuthEvent, ConnectionEvent, LicenseEntry, LogOnDetails,
     PackageInfoData, PackageInfoRequest, SteamClient, SteamEvent, SteamOptions,
 };
+use steam_enums::EMsg;
 use zeroize::Zeroizing;
 
+use crate::achievements::{
+    self, Achievement, CMsgClientGetUserStats, CMsgClientGetUserStatsResponse,
+    CMsgClientStoreUserStats2, CMsgClientStoreUserStatsResponse,
+};
 use crate::error::{Result, SteamhurstError};
+use crate::idle::{
+    self, IdleEvent, IdleHistoryRecord, IdleMode, IdlePlan, IdleSchedule, IdleState, IdleStore,
+    RunStatus,
+};
 use crate::library::{app_ids_from_package, collect_games, package_ids_from_licenses, LibraryGame};
 use crate::redact;
 use crate::session::Session;
@@ -281,8 +291,9 @@ fn new_client() -> SteamClient {
     })
 }
 
-async fn log_on(session: &Session) -> Result<(SteamClient, steam_client::LogOnResponse)> {
-    session.validate()?;
+async fn log_on_raw(
+    session: &Session,
+) -> std::result::Result<(SteamClient, steam_client::LogOnResponse), steam_client::SteamError> {
     let mut client = new_client();
     let response = client
         .log_on(LogOnDetails {
@@ -294,9 +305,13 @@ async fn log_on(session: &Session) -> Result<(SteamClient, steam_client::LogOnRe
             },
             ..Default::default()
         })
-        .await
-        .map_err(map_steam_error)?;
+        .await?;
     Ok((client, response))
+}
+
+async fn log_on(session: &Session) -> Result<(SteamClient, steam_client::LogOnResponse)> {
+    session.validate()?;
+    log_on_raw(session).await.map_err(map_steam_error)
 }
 
 /// Connects with the saved token and returns the live Steam account ID.
@@ -521,4 +536,614 @@ pub async fn fetch_library(session: &Session) -> Result<LibraryReport> {
         count: games.len(),
         games,
     })
+}
+
+/// Final result of an idle run.
+#[derive(Debug, Clone, Serialize)]
+pub struct IdleReport {
+    pub status: RunStatus,
+    pub mode: IdleMode,
+    pub apps: Vec<u32>,
+    pub started_at: u64,
+    pub ended_at: u64,
+    pub seconds: u64,
+    pub reason: String,
+}
+
+enum IdleEnd {
+    Stopped,
+    Finished,
+    Failed(String),
+}
+
+async fn wait_backoff(
+    store: &IdleStore,
+    schedule: &IdleSchedule,
+    state: &mut IdleState,
+    attempt: u32,
+) -> bool {
+    let delay = idle::reconnect_delay_secs(attempt);
+    eprintln!("Steam connection lost. Retrying in {delay}s...");
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(delay) {
+        if store.stop_requested() || schedule.is_finished(idle::unix_now()) {
+            return false;
+        }
+        state.updated_at = idle::unix_now();
+        let _ = store.save_state(state);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    !(store.stop_requested() || schedule.is_finished(idle::unix_now()))
+}
+
+fn record_idle_history(
+    store: &IdleStore,
+    app_id: u32,
+    mode: IdleMode,
+    started_at: u64,
+    ended_at: u64,
+    reason: &str,
+) -> Result<()> {
+    if ended_at <= started_at {
+        return Ok(());
+    }
+    store.append_history(&IdleHistoryRecord {
+        app_id,
+        mode,
+        started_at,
+        ended_at,
+        seconds: ended_at.saturating_sub(started_at),
+        reason: reason.to_string(),
+    })
+}
+
+/// Runs an idle session until duration, stop request, Ctrl+C or an unrecoverable error.
+///
+/// The playing status is always cleared and the client logs off before returning.
+pub async fn run_idle(
+    session: &Session,
+    plan: IdlePlan,
+    store: IdleStore,
+    seed: u64,
+) -> Result<IdleReport> {
+    session.validate()?;
+    let started_at = idle::unix_now();
+    let mut schedule = IdleSchedule::new(plan.clone(), started_at, seed);
+    store.clear_stop()?;
+    let mut state = IdleState {
+        pid: process::id(),
+        mode: plan.mode,
+        apps: plan.apps.clone(),
+        current_apps: schedule.playing(),
+        started_at,
+        updated_at: started_at,
+        ends_at: schedule.ends_at(),
+        status: RunStatus::Running,
+        last_error: None,
+    };
+    store.save_state(&state)?;
+
+    let mut end = IdleEnd::Stopped;
+    let mut attempt = 0u32;
+    let mut history_app: Option<u32> = None;
+    let mut history_since = started_at;
+
+    'outer: loop {
+        if store.stop_requested() {
+            end = IdleEnd::Stopped;
+            break;
+        }
+        if schedule.is_finished(idle::unix_now()) {
+            end = IdleEnd::Finished;
+            break;
+        }
+        let (mut client, _logon) = match log_on_raw(session).await {
+            Ok(pair) => pair,
+            Err(error) => {
+                if matches!(error, steam_client::SteamError::InvalidToken(_)) {
+                    end = IdleEnd::Failed(redact::redact(&map_steam_error(error).to_string()));
+                    break;
+                }
+                let message = redact::redact(&map_steam_error(error).to_string());
+                state.last_error = Some(message);
+                state.updated_at = idle::unix_now();
+                let _ = store.save_state(&state);
+                if !wait_backoff(&store, &schedule, &mut state, attempt).await {
+                    end = if schedule.is_finished(idle::unix_now()) {
+                        IdleEnd::Finished
+                    } else {
+                        IdleEnd::Stopped
+                    };
+                    break;
+                }
+                attempt = attempt.saturating_add(1);
+                continue;
+            }
+        };
+
+        let playing = schedule.playing();
+        if let Err(error) = client.games_played(playing.clone()).await {
+            let message = redact::redact(&map_steam_error(error).to_string());
+            state.last_error = Some(message);
+            state.updated_at = idle::unix_now();
+            let _ = store.save_state(&state);
+            let _ = client.log_off().await;
+            if !wait_backoff(&store, &schedule, &mut state, attempt).await {
+                end = if schedule.is_finished(idle::unix_now()) {
+                    IdleEnd::Finished
+                } else {
+                    IdleEnd::Stopped
+                };
+                break;
+            }
+            attempt = attempt.saturating_add(1);
+            continue;
+        }
+        attempt = 0;
+        state.last_error = None;
+        state.current_apps = playing.clone();
+        state.updated_at = idle::unix_now();
+        store.save_state(&state)?;
+        if plan.mode == IdleMode::Cards {
+            let app = schedule.current_app().unwrap_or(0);
+            history_app = Some(app);
+            history_since = idle::unix_now();
+            let position = schedule
+                .plan()
+                .apps
+                .iter()
+                .position(|&item| item == app)
+                .unwrap_or(0)
+                + 1;
+            eprintln!(
+                "Idling {app} ({position}/{}) in card mode.",
+                plan.apps.len()
+            );
+        } else {
+            eprintln!(
+                "Idling {} app(s) in playtime mode: {}",
+                plan.apps.len(),
+                schedule
+                    .playing()
+                    .iter()
+                    .map(u32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+
+        let mut last_saved = idle::unix_now();
+        let connection_end: Option<String> = loop {
+            if store.stop_requested() {
+                end = IdleEnd::Stopped;
+                break None;
+            }
+            let now = idle::unix_now();
+            let events = schedule.tick(now);
+            let mut connection_error: Option<String> = None;
+            for event in events {
+                match event {
+                    IdleEvent::Finished { .. } => {
+                        end = IdleEnd::Finished;
+                        break;
+                    }
+                    IdleEvent::Rotate { previous, next, at } => {
+                        record_idle_history(
+                            &store,
+                            previous,
+                            plan.mode,
+                            history_since,
+                            at,
+                            "rotated",
+                        )?;
+                        history_app = Some(next);
+                        history_since = at;
+                        if let Err(error) = client.games_played(vec![next]).await {
+                            connection_error =
+                                Some(redact::redact(&map_steam_error(error).to_string()));
+                            break;
+                        }
+                        state.current_apps = vec![next];
+                        state.updated_at = at;
+                        store.save_state(&state)?;
+                        eprintln!("Now idling {next} in card mode.");
+                    }
+                    IdleEvent::Heartbeat { .. } => {
+                        if let Err(error) = client.games_played(schedule.playing()).await {
+                            connection_error =
+                                Some(redact::redact(&map_steam_error(error).to_string()));
+                            break;
+                        }
+                    }
+                }
+            }
+            if matches!(end, IdleEnd::Finished | IdleEnd::Failed(_)) {
+                break None;
+            }
+            if schedule.is_finished(now) {
+                end = IdleEnd::Finished;
+                break None;
+            }
+            if let Some(message) = connection_error {
+                break Some(message);
+            }
+            if now >= last_saved.saturating_add(10) {
+                state.current_apps = schedule.playing();
+                state.updated_at = now;
+                store.save_state(&state)?;
+                last_saved = now;
+            }
+
+            let mut resend_playing = false;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                _ = tokio::signal::ctrl_c() => {
+                    end = IdleEnd::Stopped;
+                    break None;
+                }
+                event = client.poll_event_timeout(Duration::from_secs(1)) => {
+                    match event {
+                        Ok(Some(SteamEvent::Connection(ConnectionEvent::Disconnected {
+                            will_reconnect: false,
+                            reason,
+                        }))) => {
+                            break Some(format!("Steam connection closed ({reason:?})"));
+                        }
+                        Ok(Some(SteamEvent::Connection(ConnectionEvent::ReconnectFailed {
+                            attempts,
+                            ..
+                        }))) => {
+                            break Some(format!("Steam reconnect failed after {attempts} tries"));
+                        }
+                        Ok(Some(SteamEvent::Apps(AppsEvent::PlayingState {
+                            blocked: true,
+                            playing_app,
+                        }))) => {
+                            end = IdleEnd::Failed(format!(
+                                "another Steam session is already playing app {playing_app}"
+                            ));
+                            break None;
+                        }
+                        Ok(Some(SteamEvent::Auth(AuthEvent::LoggedOn { .. }))) => {
+                            resend_playing = true;
+                        }
+                        Ok(Some(_)) | Ok(None) => {}
+                        Err(error) => {
+                            break Some(redact::redact(&map_steam_error(error).to_string()));
+                        }
+                    }
+                }
+            }
+            if resend_playing {
+                if let Err(error) = client.games_played(schedule.playing()).await {
+                    break Some(redact::redact(&map_steam_error(error).to_string()));
+                }
+            }
+        };
+
+        let _ = client.games_played(Vec::new()).await;
+        let _ = client.log_off().await;
+
+        if let Some(message) = connection_end {
+            state.last_error = Some(message);
+            state.updated_at = idle::unix_now();
+            let _ = store.save_state(&state);
+            if !wait_backoff(&store, &schedule, &mut state, attempt).await {
+                end = if schedule.is_finished(idle::unix_now()) {
+                    IdleEnd::Finished
+                } else {
+                    IdleEnd::Stopped
+                };
+                break;
+            }
+            attempt = attempt.saturating_add(1);
+            continue 'outer;
+        }
+        break;
+    }
+
+    let ended_at = idle::unix_now().max(started_at);
+    let reason = match &end {
+        IdleEnd::Stopped => "stopped",
+        IdleEnd::Finished => "finished",
+        IdleEnd::Failed(_) => "failed",
+    };
+    if plan.mode == IdleMode::Cards {
+        if let Some(app) = history_app {
+            record_idle_history(&store, app, plan.mode, history_since, ended_at, reason)?;
+        }
+    } else {
+        for &app in &plan.apps {
+            record_idle_history(&store, app, plan.mode, started_at, ended_at, reason)?;
+        }
+    }
+
+    let (status, error) = match end {
+        IdleEnd::Stopped => (RunStatus::Stopped, None),
+        IdleEnd::Finished => (RunStatus::Finished, None),
+        IdleEnd::Failed(message) => (RunStatus::Failed, Some(message)),
+    };
+    state.status = status;
+    state.current_apps = Vec::new();
+    state.updated_at = ended_at;
+    state.last_error = error.clone();
+    store.save_state(&state)?;
+    store.clear_stop()?;
+    if let Some(message) = error {
+        return Err(SteamhurstError::Idle(message));
+    }
+    Ok(IdleReport {
+        status,
+        mode: plan.mode,
+        apps: plan.apps,
+        started_at,
+        ended_at,
+        seconds: ended_at.saturating_sub(started_at),
+        reason: reason.to_string(),
+    })
+}
+
+/// Achievement list and lock state for one owned game.
+#[derive(Debug, Clone, Serialize)]
+pub struct AchievementListReport {
+    pub app_id: u32,
+    pub game_name: Option<String>,
+    pub total: usize,
+    pub unlocked: usize,
+    pub achievements: Vec<Achievement>,
+}
+
+/// Preview shown before an achievement unlock is confirmed.
+#[derive(Debug, Clone, Serialize)]
+pub struct AchievementPreview {
+    pub app_id: u32,
+    pub game_name: Option<String>,
+    pub requested: Vec<String>,
+    pub selected: Vec<Achievement>,
+}
+
+/// Result of confirmed achievement unlocks.
+#[derive(Debug, Clone, Serialize)]
+pub struct AchievementUnlockReport {
+    pub app_id: u32,
+    pub game_name: Option<String>,
+    pub unlocked: Vec<String>,
+    pub batches: usize,
+    pub batch_size: usize,
+}
+
+async fn fetch_app_name(client: &mut SteamClient, app_id: u32) -> Option<String> {
+    let apps = collect_app_info(client, &[app_id]).await.ok()?;
+    apps.get(&app_id)
+        .and_then(crate::library::game_from_app)
+        .map(|game| game.name)
+}
+
+async fn request_user_stats(
+    client: &mut SteamClient,
+    app_id: u32,
+    steam_id: u64,
+) -> Result<CMsgClientGetUserStatsResponse> {
+    let request = CMsgClientGetUserStats {
+        game_id: Some(u64::from(app_id)),
+        crc_stats: Some(0),
+        schema_local_version: None,
+        steam_id_for_user: Some(steam_id),
+    };
+    client
+        .send_request_and_wait(EMsg::ClientGetUserStats, &request)
+        .await
+        .map_err(map_steam_error)
+}
+
+async fn fetch_user_stats(
+    client: &mut SteamClient,
+    app_id: u32,
+    steam_id: u64,
+) -> Result<CMsgClientGetUserStatsResponse> {
+    let response = request_user_stats(client, app_id, steam_id).await?;
+    let result = response.eresult.unwrap_or(2);
+    if result == achievements::ERESULT_OK {
+        return Ok(response);
+    }
+    // Steam can refuse user-private stats until the app is marked as playing. Mark it,
+    // retry once, and always clear the playing status before returning.
+    client
+        .games_played(vec![app_id])
+        .await
+        .map_err(map_steam_error)?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let retry = request_user_stats(client, app_id, steam_id).await;
+    let _ = client.games_played(Vec::new()).await;
+    let retry = retry?;
+    let retry_result = retry.eresult.unwrap_or(2);
+    if retry_result != achievements::ERESULT_OK {
+        return Err(SteamhurstError::Achievement(format!(
+            "Steam returned result code {retry_result} for achievements of app {app_id}"
+        )));
+    }
+    Ok(retry)
+}
+
+fn achievements_from_response(
+    response: &CMsgClientGetUserStatsResponse,
+) -> Result<Vec<Achievement>> {
+    let schema = response.schema.clone().unwrap_or_default();
+    let stats: Vec<(u32, u32)> = response
+        .stats
+        .iter()
+        .map(|stat| (stat.stat_id.unwrap_or(0), stat.stat_value.unwrap_or(0)))
+        .collect();
+    achievements::build_achievements(&schema, &response.achievement_blocks, &stats)
+        .map_err(SteamhurstError::Achievement)
+}
+
+/// Logs on and returns the achievement list for an owned game without changing anything.
+pub async fn list_achievements(session: &Session, app_id: u32) -> Result<AchievementListReport> {
+    let (mut client, logon) = log_on(session).await?;
+    let steam_id = logon.steam_id.steam_id64();
+    let response = match fetch_user_stats(&mut client, app_id, steam_id).await {
+        Ok(response) => response,
+        Err(error) => {
+            let _ = client.log_off().await;
+            return Err(error);
+        }
+    };
+    let game_name = fetch_app_name(&mut client, app_id).await;
+    let _ = client.games_played(Vec::new()).await;
+    let _ = client.log_off().await;
+    let achievements = achievements_from_response(&response)?;
+    let unlocked = achievements.iter().filter(|item| item.achieved).count();
+    Ok(AchievementListReport {
+        app_id,
+        game_name,
+        total: achievements.len(),
+        unlocked,
+        achievements,
+    })
+}
+
+/// Reads the live list, checks every requested achievement is locked, and builds a preview.
+/// No achievement is changed by this function.
+pub async fn preview_achievements(
+    session: &Session,
+    app_id: u32,
+    requested: &[String],
+) -> Result<AchievementPreview> {
+    achievements::ensure_unlock_allowed(app_id).map_err(SteamhurstError::Achievement)?;
+    let report = list_achievements(session, app_id).await?;
+    let label = achievements::game_label(app_id, report.game_name.as_deref());
+    if report.achievements.is_empty() {
+        return Err(SteamhurstError::Achievement(format!(
+            "{label} has no Steam achievements"
+        )));
+    }
+    let selected = achievements::select_locked(&report.achievements, requested)
+        .map_err(|message| SteamhurstError::Achievement(format!("{label}: {message}")))?;
+    let selected: Vec<Achievement> = selected.into_iter().cloned().collect();
+    let requested = selected.iter().map(|item| item.api_name.clone()).collect();
+    Ok(AchievementPreview {
+        app_id,
+        game_name: report.game_name,
+        requested,
+        selected,
+    })
+}
+
+fn achievement_batch_error(
+    app_id: u32,
+    game_name: Option<&str>,
+    names: &[String],
+    reason: &str,
+) -> SteamhurstError {
+    SteamhurstError::Achievement(format!(
+        "{}: could not unlock {}: {}",
+        achievements::game_label(app_id, game_name),
+        names.join(", "),
+        redact::redact(reason)
+    ))
+}
+
+async fn unlock_with_client(
+    client: &mut SteamClient,
+    app_id: u32,
+    steam_id: u64,
+    game_name: Option<String>,
+    requested: &[String],
+    batch_size: usize,
+) -> Result<AchievementUnlockReport> {
+    let label = achievements::game_label(app_id, game_name.as_deref());
+    client
+        .games_played(vec![app_id])
+        .await
+        .map_err(map_steam_error)?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let response = fetch_user_stats(client, app_id, steam_id).await?;
+    let list = achievements_from_response(&response)?;
+    if list.is_empty() {
+        return Err(SteamhurstError::Achievement(format!(
+            "{label} has no Steam achievements"
+        )));
+    }
+    let selected = achievements::select_locked(&list, requested)
+        .map_err(|message| SteamhurstError::Achievement(format!("{label}: {message}")))?;
+    let stats: Vec<(u32, u32)> = response
+        .stats
+        .iter()
+        .map(|stat| (stat.stat_id.unwrap_or(0), stat.stat_value.unwrap_or(0)))
+        .collect();
+    let mut stat_values = achievements::initial_stat_values(&stats, &response.achievement_blocks);
+    let crc_stats = response.crc_stats.unwrap_or(0);
+    let batches: Vec<&[&Achievement]> = selected.chunks(batch_size).collect();
+    let mut unlocked = Vec::new();
+    for (index, batch) in batches.iter().enumerate() {
+        if index > 0 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        client
+            .games_played(vec![app_id])
+            .await
+            .map_err(map_steam_error)?;
+        let request =
+            achievements::store_for_batch(app_id, steam_id, crc_stats, &mut stat_values, batch)
+                .map_err(|message| SteamhurstError::Achievement(format!("{label}: {message}")))?;
+        let names: Vec<String> = batch.iter().map(|item| item.api_name.clone()).collect();
+        let store_response = client
+            .send_request_and_wait::<CMsgClientStoreUserStats2, CMsgClientStoreUserStatsResponse>(
+                EMsg::ClientStoreUserStats2,
+                &request,
+            )
+            .await
+            .map_err(|error| {
+                achievement_batch_error(
+                    app_id,
+                    game_name.as_deref(),
+                    &names,
+                    &map_steam_error(error).to_string(),
+                )
+            })?;
+        if let Err(reason) = achievements::check_store_response(&store_response) {
+            return Err(achievement_batch_error(
+                app_id,
+                game_name.as_deref(),
+                &names,
+                &reason,
+            ));
+        }
+        unlocked.extend(names);
+    }
+    Ok(AchievementUnlockReport {
+        app_id,
+        game_name,
+        unlocked,
+        batches: batches.len(),
+        batch_size,
+    })
+}
+
+/// Logs on, re-checks lock state, and unlocks the named achievements in bounded batches.
+/// Callers must get explicit user confirmation first.
+pub async fn unlock_achievements(
+    session: &Session,
+    app_id: u32,
+    requested: &[String],
+    batch_size: usize,
+) -> Result<AchievementUnlockReport> {
+    achievements::ensure_unlock_allowed(app_id).map_err(SteamhurstError::Achievement)?;
+    achievements::validate_batch_size(batch_size).map_err(SteamhurstError::Achievement)?;
+    let (mut client, logon) = log_on(session).await?;
+    let steam_id = logon.steam_id.steam_id64();
+    let game_name = fetch_app_name(&mut client, app_id).await;
+    let result = unlock_with_client(
+        &mut client,
+        app_id,
+        steam_id,
+        game_name,
+        requested,
+        batch_size,
+    )
+    .await;
+    let _ = client.games_played(Vec::new()).await;
+    let _ = client.log_off().await;
+    result
 }

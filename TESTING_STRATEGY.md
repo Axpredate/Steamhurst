@@ -1,6 +1,6 @@
 # Testing Strategy
 
-**Status:** P0 and P1 are implemented.
+**Status:** P0, P1, P2 and P3 are implemented.
 
 ## Principles
 
@@ -20,10 +20,23 @@
   no keyring access.
 - `library.rs`: package `appids` extraction for string, numeric and nested forms; game type
   filter; sorting and deduplication.
+- `idle.rs`: plan validation and deduplication, card rotation order and jitter bounds, playtime
+  heartbeat, duration finish, reconnect backoff, state/history round trip, stale state and
+  damaged state files.
+- `achievements.rs`: real-shape binary KV schema parsing and display strings, unlock join,
+  locked selection and errors, exact confirmation binding, bitfield building and preserve-bits
+  across batches, bit range check, protobuf round trips, store response errors and anti-cheat
+  blocking.
 - `main.rs`: clap CLI definition is valid.
-- `tests/cli.rs`: `--version`, `doctor --json` with temporary overridden folders, help output,
-  `status` without a session, and `logout` without a session. These subprocess tests do not
-  contact Steam.
+- `tests/cli.rs` (10 tests): `--version`, `doctor --json` with temporary overridden folders,
+  help output, `status`/`logout` without a session, idle empty status/history/stop, idle plan
+  validation before login, saved idle state stop flag, and offline achievement errors. These
+  subprocess tests do not contact Steam.
+
+Current total: 33 library tests, 1 main test and 10 CLI tests (44 tests).
+
+A temporary local check also parsed a captured 46-achievement schema from Steam. That fixture
+is not committed.
 
 ## Commands
 
@@ -39,14 +52,19 @@ cargo run --locked -- doctor --json
 - Real QR or password login with a Steam account, including Steam Guard.
 - Reusing the saved token for `status` and `library`.
 - The exact library list against a real account.
+- `idle start` with cards and playtime modes, `idle status`, `idle stop` and history on a real
+  connection, including one network loss if possible.
+- `achievements list` on a real account and one safe interactive unlock path. Check that a
+  blocked anti-cheat game fails before confirmation.
 - Windows, Linux and Linux ARM64 runs with a real keyring or passphrase vault.
 
 A manual check should confirm that `steamhurst login` prints a QR code, `status` reports the
-account, and `library` lists owned games. Logs or issues must not include tokens.
+account, `library` lists owned games, idling clears the playing status on stop, and achievement
+preview matches the typed phrase. Logs or issues must not include tokens. Achievement changes
+can be permanent, so use a test-safe game and small list.
 
-## Planned P2 and P3 tests
+## CI and publication checks
 
-- Idle scheduler tests with a fake clock: pacing, stop, network loss, resume.
-- Achievement tests: preview required, confirmation binding, batch limits.
-- Security tests for private files not tracked and no personal paths in public files.
 - Cross-build jobs: Linux x64, Linux ARM64 and Windows x64.
+- Publication check rejects tracked private planning files and personal profile paths.
+- CI never logs in to Steam or changes an account.
