@@ -2,7 +2,8 @@
 
 A small cross-platform Steam library idler for PCs and Linux ARM64 devices, including
 emulators. Steamhurst is written in Rust and runs as one command-line program on Windows x64,
-Linux x64 and Linux ARM64.
+Linux x64 and Linux ARM64. It is a standalone project and is not part of a wider platform or
+ecosystem.
 
 **Status:** P1. Commands: `login`, `status`, `library`, `logout` and `doctor`. Card farming,
 playtime idling and achievements are planned in [ROADMAP.md](ROADMAP.md) and are not

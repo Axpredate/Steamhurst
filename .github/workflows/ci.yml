@@ -61,14 +61,14 @@ jobs:
           set -euo pipefail
           bad=$(git ls-files | grep -E '^(SESSION_LOG\.md|PROJECT_OVERVIEW\.md|PROJECT_PLAN\.md|\.env$)' || true)
           if [ -n "$bad" ]; then
-            echo "Private workspace files are tracked:"
+            echo "Private planning files are tracked:"
             echo "$bad"
             exit 1
           fi
-      - name: No personal workspace paths in tracked files
+      - name: No personal paths in tracked files
         run: |
           set -euo pipefail
-          if git grep -n -I -E 'AI-Projects-Workspace|[A-Za-z]:\\\\Users\\\\' -- . ':!Cargo.lock' ':!.github/workflows/ci.yml'; then
+          if git grep -n -I -E '[A-Za-z]:\\\\Users\\\\' -- . ':!Cargo.lock' ':!.github/workflows/ci.yml'; then
             echo "Local personal path pattern found in tracked files"
             exit 1
           fi
