@@ -1,11 +1,11 @@
 # Roadmap
 
-**Status:** P0 complete; P1 not started.
+**Status:** P0 and P1 are implemented. P1 needs a manual login test on a real account.
 
 | Phase | Goal | Status |
 |---|---|---|
 | P0 | Foundation: Rust CLI, local folders, doctor, redaction, tests and CI | Complete |
-| P1 | Steam account login, token vault and library list | Planned |
+| P1 | Steam account login, token vault and library list | Implemented; live account test pending |
 | P2 | Card farming and playtime idling | Planned |
 | P3 | Achievements with explicit approval | Planned |
 | P4 | Cross-platform releases for PC and Linux ARM64 | Planned |
@@ -24,22 +24,26 @@
 - Project documentation, licence, security policy and changelog.
 
 **Completion criteria met:** `cargo fmt --check`, `cargo clippy -D warnings` and tests pass;
-doctor creates only its own data/config folders; no network or account code is present.
+doctor creates only its own data/config folders; no network or account code is present in P0.
 
 ## P1 - Steam account and library
 
-- Choose and document the Steam protocol crate (see TD-002). Review its licence and API first.
-- Login with a QR code by default. Password login only when needed, never saved as plaintext.
-- Steam Guard (email, TOTP, mobile confirmation) handling with clear prompts.
-- Encrypted token vault with a passphrase fallback when no desktop keyring exists, for example
-  on portable Linux devices. OS keyring when available.
-- `steamhurst login`, `steamhurst status`, `steamhurst library [--json]` commands.
-- No password in logs, config, crash output or command history.
-- Tests use a mock transport. CI never logs in to a real Steam account.
+**Status:** Implemented. Live login with a real Steam account is not yet tested by automation.
 
-**Completion criteria:** can log in on Windows x64, Linux x64 and Linux ARM64; restart with
-the saved token without the password; library list is correct; no secret appears in files or
-debug output.
+- Uses the MIT-licensed `steam-auth-rs` and `steam-client-rs` crates (see TD-002).
+- QR login by default, shown as a terminal QR code and link for the Steam mobile app.
+- Password login is optional. Steam Guard supports email codes, mobile authenticator codes and
+  mobile/email approval. The password stays in memory only and is never saved.
+- Token vault: OS keyring when available, or an encrypted file with a passphrase. The file uses
+  Argon2id key derivation and XChaCha20-Poly1305. Raw tokens never appear in logs or errors.
+- `steamhurst login`, `steamhurst status`, `steamhurst library [--json]`,
+  `steamhurst logout`.
+- Library loading reads Steam licenses, PICS package info and app info, keeps apps of type
+  `game`, removes duplicates and sorts by name.
+- Tests use local fixtures and fake failures. CI never logs in to a real Steam account.
+
+**Remaining verification:** run `steamhurst login`, `status` and `library` once on a real
+account on each target. A QR session start was tested against the live Steam auth endpoint.
 
 ## P2 - Card farming and playtime
 

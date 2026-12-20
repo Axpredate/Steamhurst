@@ -7,6 +7,14 @@ pub enum SteamhurstError {
     Io(#[from] std::io::Error),
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("Not logged in. Run `steamhurst login` first.")]
+    NotLoggedIn,
+    #[error("Token vault error: {0}")]
+    Vault(String),
+    #[error("Login error: {0}")]
+    Login(String),
+    #[error("Steam error: {0}")]
+    Steam(String),
     #[error("{0}")]
     Message(String),
 }

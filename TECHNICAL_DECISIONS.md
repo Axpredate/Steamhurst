@@ -9,14 +9,22 @@
 - **Reason:** One binary, low memory, no webview or bundled .NET runtime. Rust Steam protocol
   libraries are now available.
 
-## TD-002 - Steam protocol crate is chosen before P1
+## TD-002 - Steam protocol crates
 
-- **Status:** Open
-- **Context:** `steamwire` and `steamkit-rs` are Rust ports of SteamKit2 and are licensed
-  LGPL-2.1. `steam-client-rs` is MIT but smaller and less complete. Steamhurst is MIT.
-- **Decision needed before P1:** confirm whether a statically linked LGPL dependency creates
-  release obligations the owner accepts, or use an MIT library, or split the protocol layer.
-  The protocol crate is hidden behind an internal interface so this choice stays contained.
+- **Status:** Accepted (P1)
+- **Decision:** Use `steam-auth-rs` 0.1.2 for login, Steam Guard, QR login and token handling,
+  and `steam-client-rs` 0.2.0 for the Steam CM connection, licenses and PICS product info.
+  Both are MIT-licensed, which matches Steamhurst's MIT licence and avoids LGPL relinking
+  duties for static release binaries.
+- **Alternatives:** `steamwire` and `steamkit-rs` are LGPL-2.1-only and have more SteamKit2
+  parity. They were not chosen for the first protocol layer because of static-link licence
+  obligations.
+- **Containment:** The crates are used only in `steam.rs` and `library.rs` helpers. Commands
+  use Steamhurst types (`Session`, `LibraryGame`, `LibraryReport`). This keeps a later switch
+  possible.
+- **Limit:** `steam-client-rs` does not expose the official Steam user-stats service. P3 can
+  use its generic unified/protobuf request methods with additional message definitions, or a
+  protocol layer can replace this dependency if needed.
 
 ## TD-003 - CLI first, native Android wrapper later
 
@@ -32,11 +40,10 @@
 
 ## TD-005 - Encrypted token vault with passphrase fallback
 
-- **Status:** Accepted for P1
-- **Decision:** Store only refresh tokens, encrypted at rest. Use the OS keyring when available
-  and an encrypted local file with a user passphrase on devices without a desktop keyring or
-  headless Linux. Never save
-  the Steam password.
+- **Status:** Accepted and implemented (P1)
+- **Decision:** Store only refresh tokens and optional Steam Guard machine tokens. Try the OS
+  keyring first. If it is missing, or with `--no-keyring`, use a local file encrypted with
+  Argon2id and XChaCha20-Poly1305 with a user passphrase. Never save the Steam password.
 
 ## TD-006 - No telemetry and no remote project server
 
@@ -46,6 +53,6 @@
 
 ## TD-007 - Redact output at the boundary
 
-- **Status:** Accepted (P0 implemented)
-- **Decision:** URL credentials are masked before text reaches logs or errors. Future protocol
-  modules must pass debug text through the same redaction helper.
+- **Status:** Accepted and implemented
+- **Decision:** URL credentials are masked and control characters are removed before text
+  reaches logs or errors. Secret fields in `Session` are redacted in `Debug` output.

@@ -4,8 +4,8 @@ A small cross-platform Steam library idler for PCs and Linux ARM64 devices, incl
 emulators. Steamhurst is written in Rust and runs as one command-line program on Windows x64,
 Linux x64 and Linux ARM64.
 
-**Status:** P0 foundation only. The current release has the `doctor` command. Steam login,
-card farming, playtime and achievements are planned in [ROADMAP.md](ROADMAP.md) and are not
+**Status:** P1. Commands: `login`, `status`, `library`, `logout` and `doctor`. Card farming,
+playtime idling and achievements are planned in [ROADMAP.md](ROADMAP.md) and are not
 implemented yet.
 
 > Steamhurst is not made, endorsed or supported by Valve. Automated Steam idling can conflict
@@ -14,9 +14,9 @@ implemented yet.
 
 ## Requirements
 
-- Rust stable 1.80 or newer (for building)
-- No account password or API key is needed for `doctor`
-- Network access only when future login and Steam commands are used; `doctor` works offline
+- Rust stable 1.88 or newer (for building)
+- A Steam account for login and library commands
+- `doctor` works offline and needs no account
 
 ## Build and run
 
@@ -28,6 +28,30 @@ cargo run -- --version
 ```
 
 The binary is `target/release/steamhurst` (`steamhurst.exe` on Windows).
+
+## Commands
+
+```sh
+steamhurst login                     # QR login (recommended); scans with the Steam mobile app
+steamhurst login --no-keyring        # QR login, save token in an encrypted vault file
+steamhurst login --password          # account name, password and Steam Guard
+steamhurst status [--json]           # check the saved token with a live Steam connection
+steamhurst library [--json]          # list owned games, sorted by name
+steamhurst logout [--json]           # remove the saved session from this computer
+steamhurst doctor [--json]           # check local folders; never contacts Steam
+```
+
+`login` uses a QR code by default. Password login supports Steam Guard email codes, mobile
+authenticator codes and mobile/email approval. The Steam password is never saved. Steamhurst
+saves only a refresh token and an optional Steam Guard machine token.
+
+### Token storage
+
+- Steamhurst tries the OS keyring first: Windows Credential Manager, macOS Keychain or Linux
+  Secret Service.
+- If the keyring is missing (for example on a portable Linux runtime), Steamhurst uses a local
+  encrypted vault file with a passphrase. The file uses Argon2id and XChaCha20-Poly1305.
+- Use `steamhurst login --no-keyring` to force the encrypted file vault.
 
 ## Cross builds
 
@@ -61,7 +85,7 @@ overrides so they never touch real user folders.
 ## Documentation
 
 - [ROADMAP.md](ROADMAP.md) - milestones P0 to P5
-- [ARCHITECTURE.md](ARCHITECTURE.md) - components, data flow and planned modules
+- [ARCHITECTURE.md](ARCHITECTURE.md) - components, data flow and modules
 - [SECURITY.md](SECURITY.md) - account, token and approval rules
 - [TESTING_STRATEGY.md](TESTING_STRATEGY.md) - test layers and limits
 - [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md) - accepted decisions

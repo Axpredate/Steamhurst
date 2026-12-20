@@ -17,6 +17,14 @@ fn test_root(tag: &str) -> std::path::PathBuf {
     root
 }
 
+fn isolated_bin(root: &std::path::Path) -> Command {
+    let mut command = bin();
+    command
+        .env("STEAMHURST_DATA_DIR", root.join("data"))
+        .env("STEAMHURST_CONFIG_DIR", root.join("config"));
+    command
+}
+
 #[test]
 fn prints_version() {
     let output = bin().arg("--version").output().expect("run steamhurst");
@@ -56,5 +64,36 @@ fn no_command_prints_help() {
     assert!(output.status.success());
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains("doctor"));
+    assert!(text.contains("login"));
+    assert!(text.contains("library"));
     assert!(text.contains("Steamhurst"));
+}
+
+#[test]
+fn status_without_session_explains_next_step() {
+    let root = test_root("no-session");
+    let output = isolated_bin(&root)
+        .arg("status")
+        .output()
+        .expect("run status");
+    assert!(!output.status.success());
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(text.contains("Not logged in"));
+    assert!(text.contains("steamhurst login"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn logout_without_session_is_clean() {
+    let root = test_root("logout");
+    let output = isolated_bin(&root)
+        .args(["logout", "--json"])
+        .output()
+        .expect("run logout");
+    assert!(output.status.success());
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("valid logout JSON");
+    assert_eq!(value["logged_out"], true);
+    assert_eq!(value["had_session"], false);
+    let _ = std::fs::remove_dir_all(&root);
 }

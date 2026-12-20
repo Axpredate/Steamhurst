@@ -2,8 +2,12 @@
 
 pub mod doctor;
 pub mod error;
+pub mod library;
 pub mod paths;
 pub mod redact;
+pub mod session;
+pub mod steam;
+pub mod vault;
 
 pub use error::{Result, SteamhurstError};
 
