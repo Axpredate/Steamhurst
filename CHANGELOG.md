@@ -4,6 +4,27 @@ All notable changes to Steamhurst are recorded here.
 
 ## [Unreleased]
 
+### Added - P6 card drop counts, safety fail-safes and desktop UI
+
+- Remaining card drops per game through the Steam Web API (`GetBadges`, `cards_remaining`) and
+  total playtime through `GetOwnedGames`. New `drops`, `api-key set|status|clear` commands. The
+  key is stored in the OS keyring or `STEAMHURST_STEAM_API_KEY` and never printed.
+- Safety fail-safes in `settings.json`: blacklist, whitelist, low-playtime refund guard (under
+  2 hours, default on) and optional strict unknown-drop skip. `idle start` prints skipped games
+  and reasons; `--explicit` skips the filter. Card mode re-checks drops at rotations, removes
+  drained games and ends with `no-card-drops` when none remain. `idle state` saves last known
+  drop counts.
+- Desktop UI (`steamhurst gui`, alias `ui`) with egui: game card grid, Steam hero wallpaper,
+  drop/playtime/refund badges, search and filters, farm plan panel, live idle status, and a
+  settings window for the API key and app lists. Optional feature `ui` (default on).
+- Steam artwork extraction (`artwork.rs`, `artwork <APP_ID>`): finds Steam folders and
+  `libraryfolders.vdf`, copies cached hero, cover and logo art into `data/artwork` without
+  network downloads.
+- Provider boundary: neutral `model::Game`, `provider::GameProvider` and `ProviderRegistry`,
+  so another store can be added without changing policy or UI.
+- Offline tests for drop JSON parsing, policy rules, settings, artwork extraction, provider
+  registry, UI helpers and CLI artwork paths. Total 67 tests.
+
 ### Added - P4 release packaging and shell completions
 
 - `.github/workflows/release.yml` for `v*` tags: Linux x64, Linux ARM64 and Windows x64
@@ -53,5 +74,5 @@ All notable changes to Steamhurst are recorded here.
 - Unit, CLI subprocess tests and CI for Windows/Linux plus a Linux ARM64 build job.
 - Documentation, MIT licence, security policy and contribution notes.
 
-P2 and P3 are implemented; live account checks are pending. P4 releases and the optional P5
-Android wrapper are planned.
+P2 and P3 are implemented; live account checks are pending. P4 releases are planned. The
+optional Android APK wrapper plan was dropped.

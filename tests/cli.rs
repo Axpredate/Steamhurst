@@ -258,3 +258,63 @@ fn achievements_commands_fail_cleanly_offline() {
     assert!(text.contains("batch size"));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn artwork_extracts_hero_from_a_local_steam_cache_fixture() {
+    let root = test_root("artwork");
+    let steam = root.join("steam");
+    let cache = steam.join("appcache").join("librarycache");
+    std::fs::create_dir_all(&cache).expect("create steam cache");
+    std::fs::write(cache.join("440_library_hero.jpg"), b"fake-hero").expect("write hero");
+    let output = bin()
+        .args(["artwork", "440", "--json"])
+        .env("STEAMHURST_DATA_DIR", root.join("data"))
+        .env("STEAMHURST_CONFIG_DIR", root.join("config"))
+        .env("STEAMHURST_STEAM_DIR", &steam)
+        .output()
+        .expect("run artwork");
+    assert!(output.status.success());
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("valid artwork JSON");
+    let hero = value["artwork"]["hero"]
+        .as_str()
+        .expect("hero path in JSON");
+    assert!(hero.contains("artwork"), "hero path {hero}");
+    assert_eq!(std::fs::read(hero).expect("copied hero"), b"fake-hero");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn artwork_without_steam_cache_is_clean() {
+    let root = test_root("artwork-empty");
+    let steam = root.join("steam");
+    std::fs::create_dir_all(&steam).expect("create empty steam folder");
+    let output = bin()
+        .args(["artwork", "999999999", "--json"])
+        .env("STEAMHURST_DATA_DIR", root.join("data"))
+        .env("STEAMHURST_CONFIG_DIR", root.join("config"))
+        .env("STEAMHURST_STEAM_DIR", &steam)
+        .env_remove("HOME")
+        .env_remove("USERPROFILE")
+        .output()
+        .expect("run artwork");
+    assert!(output.status.success());
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("valid artwork JSON");
+    assert!(value["artwork"]["hero"].is_null());
+    assert!(value["artwork"]["cover"].is_null());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn idle_start_explicit_flag_is_accepted_by_the_parser() {
+    let root = test_root("idle-explicit");
+    let output = isolated_bin(&root)
+        .args(["idle", "start", "--app", "440", "--explicit"])
+        .output()
+        .expect("run idle start");
+    assert!(!output.status.success());
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(text.contains("Not logged in"));
+    let _ = std::fs::remove_dir_all(&root);
+}

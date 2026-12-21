@@ -1,14 +1,22 @@
 //! Steamhurst: a small cross-platform Steam library idler for PC and Linux ARM64 devices.
 
 pub mod achievements;
+pub mod artwork;
+pub mod config;
 pub mod doctor;
+pub mod drops;
 pub mod error;
 pub mod idle;
 pub mod library;
+pub mod model;
 pub mod paths;
+pub mod policy;
+pub mod provider;
 pub mod redact;
 pub mod session;
 pub mod steam;
+#[cfg(feature = "ui")]
+pub mod ui;
 pub mod vault;
 
 pub use error::{Result, SteamhurstError};

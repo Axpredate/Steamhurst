@@ -5,10 +5,11 @@ emulators. Steamhurst is written in Rust and runs as one command-line program on
 Linux x64 and Linux ARM64. It is a standalone project and is not part of a wider platform or
 ecosystem.
 
-**Status:** P2, P3 and P4 packaging are implemented. Commands: `login`, `status`, `library`,
-`logout`, `idle`, `achievements`, `completions` and `doctor`. Live account checks for idling and
-achievements and the first tagged release are still pending. The repository stays private
-until the owner marks the project complete. See [ROADMAP.md](ROADMAP.md).
+**Status:** P2, P3, P4 packaging and the P6 desktop UI with safety fail-safes are implemented.
+Commands: `login`, `status`, `library`, `logout`, `idle`, `achievements`, `drops`, `artwork`,
+`api-key`, `gui` (alias `ui`), `completions` and `doctor`. Live account checks for idling,
+achievements, card drop counts and the first tagged release are still pending. The repository
+stays private until the owner marks the project complete. See [ROADMAP.md](ROADMAP.md).
 
 > Steamhurst is not made, endorsed or supported by Valve. Automated Steam idling can conflict
 > with Steam's rules and may put an account at risk. Use it only with your own account and at
@@ -18,6 +19,10 @@ until the owner marks the project complete. See [ROADMAP.md](ROADMAP.md).
 
 - Rust stable 1.88 or newer (for building)
 - A Steam account for login and library commands
+- Optional: a free Steam Web API key for card drop counts and playtime. Get one at
+  <https://steamcommunity.com/dev/apikey> and run `steamhurst api-key set`.
+- Optional for the desktop app: a desktop session with X11 (Linux) or Windows. Build with
+  `--no-default-features` for a small CLI-only binary.
 - `doctor` works offline and needs no account
 
 ## Build and run
@@ -44,12 +49,20 @@ steamhurst doctor [--json]           # check local folders; never contacts Steam
 
 steamhurst idle start --app 440 --mode cards
 steamhurst idle start --app 440 --app 570 --mode playtime --duration-minutes 120
+steamhurst idle start --app 440 --explicit    # skip the safety filter for this run
 steamhurst idle status [--json]      # read local state; no Steam connection
 steamhurst idle stop [--json]        # ask a running session to stop cleanly
 steamhurst idle history [--json]     # recent local idle records
 
 steamhurst achievements list 440 [--json]
 steamhurst achievements unlock 440 --id ACH_NAME [--id ACH_OTHER]
+
+steamhurst drops [--json]            # remaining card drops for owned games (needs API key)
+steamhurst artwork 440 [--json]      # extract Steam art from the local Steam cache
+steamhurst api-key set               # save a Steam Web API key in the OS keyring
+steamhurst api-key status [--json]
+steamhurst api-key clear [--json]
+steamhurst gui                       # open the desktop app (alias: steamhurst ui)
 
 steamhurst completions bash          # print shell completions to stdout
 ```
@@ -79,7 +92,67 @@ off before exit.
   5 seconds up to 300 seconds and does not retry tightly.
 - State and history are written to the data folder: `idle_state.json`, `idle_stop.flag` and
   `idle_history.jsonl`. They contain no tokens.
-- Card drop counts are not read from Steam yet; card mode uses time-based rotation.
+- With a Steam Web API key, `idle start` reads remaining card drops and playtime for the chosen
+  apps. Card mode checks drops again at each rotation, removes drained games, and ends cleanly
+  when no game is left. Whitelisted games are never removed by a drop check.
+
+### Safety fail-safes
+
+`idle start` and the desktop app apply the same rules before idling. Settings are stored in
+`settings.json` in the config folder and contain no secrets:
+
+- **Blacklist** — never idled, even when whitelisted.
+- **Whitelist** — always kept, except when blacklisted. Overrides refund and drop checks.
+- **Skip refundable** (on by default) — skips games with less than 2 hours of recorded
+  playtime. Steam also uses a 14-day purchase limit; Steamhurst does not read purchase dates,
+  so this is a playtime-only warning.
+- **Cards: skip unknown drops** (off by default, or `--strict-drops`) — skips games when Steam
+  has no drop count for them. Needs a Steam Web API key; unknown counts do not block by default.
+- `--explicit` skips the filter for one run. `idle start` prints every skipped game and the
+  reason. The UI also shows a refund-risk mark and a blacklist/whitelist control for each game.
+
+### Card drops and the Steam Web API key
+
+`steamhurst drops` and the UI read `IPlayerService/GetBadges` for remaining card counts
+(`cards_remaining`) and `GetOwnedGames` for total playtime. Both need a free Steam Web API key.
+The key is read from `STEAMHURST_STEAM_API_KEY` or saved in the OS keyring with
+`steamhurst api-key set`. It is never printed, logged or written to `settings.json`. If the key
+is missing, drop counts are shown as unknown and the playtime refund guard cannot act.
+
+### Desktop app
+
+`steamhurst gui` opens a desktop window built with egui (pure Rust, no webview):
+
+- Game cards with cover art, remaining drops, playtime and refund-risk marks; filters for
+  drops, warnings, whitelist and selection; search by name or app ID.
+- A hero wallpaper and header facts for the previewed game, read from the local Steam library
+  cache. Extracted files are copied to `artwork` in the data folder.
+- Farm plan panel: cards or playtime mode, minutes per game, optional total duration,
+  fail-safe toggles, Start/Stop and live session state from `idle_state.json`.
+- Settings window: Steam Web API key (saved in the OS keyring), whitelist and blacklist app IDs,
+  and the detected Steam folders.
+- Sign-in uses the existing session from the OS keyring or the encrypted vault passphrase.
+  QR login still runs in a terminal with `steamhurst login`.
+
+The UI starts idling as the normal `steamhurst idle start --explicit` child process, so state,
+stop and history stay in one place. Closing the window does not stop a running session; use
+Stop or `steamhurst idle stop`. The desktop app was compile-checked and tested offline only;
+interactive use and the look need a manual check on a real screen.
+
+### Steam artwork
+
+`steamhurst artwork <APP_ID>` finds Steam in the `STEAMHURST_STEAM_DIR` override, the normal
+OS install folder, and `steamapps/libraryfolders.vdf` library folders. It looks in
+`appcache/librarycache` for `<appid>_library_hero.*`, `<appid>_library_600x900.*` and
+`<appid>_logo.*`, and copies them to the data folder. It never downloads art from the network.
+If Steam has not cached the images yet, start Steam and open the game page once, then retry.
+
+### Extending beyond Steam
+
+Steam is the first provider. Commands, policy and UI use the neutral `model::Game` type and
+`provider::GameProvider` / `ProviderRegistry`. Steam network code stays in `steam.rs` and
+`drops.rs`. To add another store, implement `GameProvider`, add a backend module next to the
+Steam one, and fill the same `Game` fields; selection and UI code do not need changes.
 
 ### Achievements
 
@@ -158,11 +231,13 @@ Steamhurst keeps local data separate from the source repository:
 - macOS: `~/Library/Application Support/Steamhurst`
 
 Override them with `STEAMHURST_DATA_DIR` and `STEAMHURST_CONFIG_DIR`. Tests always use these
-overrides so they never touch real user folders.
+overrides so they never touch real user folders. `settings.json` lives in the config folder;
+extracted art lives in `artwork` in the data folder. `STEAMHURST_STEAM_DIR` points at a Steam
+folder for portable installs.
 
 ## Documentation
 
-- [ROADMAP.md](ROADMAP.md) - milestones P0 to P5
+- [ROADMAP.md](ROADMAP.md) - milestones P0 to P6
 - [ARCHITECTURE.md](ARCHITECTURE.md) - components, data flow and modules
 - [SECURITY.md](SECURITY.md) - account, token and approval rules
 - [TESTING_STRATEGY.md](TESTING_STRATEGY.md) - test layers and limits

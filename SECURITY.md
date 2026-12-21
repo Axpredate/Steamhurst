@@ -49,6 +49,21 @@ accepts this risk. Steamhurst must reduce avoidable risk:
 - `idle_state.json`, `idle_stop.flag` and `idle_history.jsonl` contain app IDs, times and status
   only. They never contain tokens.
 
+## Card drops, playtime and the desktop UI (implemented)
+
+- `drops.rs` calls only Steam Web API hosts (`api.steampowered.com`). The optional API key comes
+  from `STEAMHURST_STEAM_API_KEY` or the OS keyring and is never written to `settings.json`,
+  logs or errors. Request errors strip the URL so query keys cannot leak.
+- `settings.json` holds app ID lists and idle defaults only. Extracted artwork is copied from
+  the local Steam cache to the data folder; nothing is downloaded for art.
+- The desktop UI keeps the session in memory only. An encrypted vault session needs its
+  passphrase in the unlock screen. The page never displays or logs tokens.
+- The UI starts idling through the normal `idle start --explicit` child process. Interactive
+  users see refund-risk marks and can whitelist or blacklist games; `--explicit` is an explicit
+  choice to skip the automatic filter for that run.
+- The refund guard uses playtime only. It cannot see purchase dates, so it is a warning, not a
+  refund guarantee.
+
 ## Achievements (implemented)
 
 - Reads use `ClientGetUserStats`. Changes use `ClientStoreUserStats2` with `explicit_reset`

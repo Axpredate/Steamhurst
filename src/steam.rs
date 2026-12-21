@@ -21,10 +21,11 @@ use crate::achievements::{
     self, Achievement, CMsgClientGetUserStats, CMsgClientGetUserStatsResponse,
     CMsgClientStoreUserStats2, CMsgClientStoreUserStatsResponse,
 };
+use crate::drops::DropSource;
 use crate::error::{Result, SteamhurstError};
 use crate::idle::{
-    self, IdleEvent, IdleHistoryRecord, IdleMode, IdlePlan, IdleSchedule, IdleState, IdleStore,
-    RunStatus,
+    self, AppDrops, IdleEvent, IdleHistoryRecord, IdleMode, IdlePlan, IdleSchedule, IdleState,
+    IdleStore, RunStatus,
 };
 use crate::library::{app_ids_from_package, collect_games, package_ids_from_licenses, LibraryGame};
 use crate::redact;
@@ -553,6 +554,8 @@ pub struct IdleReport {
 enum IdleEnd {
     Stopped,
     Finished,
+    /// Every remaining card app ran out of drops or was filtered out.
+    Drained,
     Failed(String),
 }
 
@@ -599,12 +602,17 @@ fn record_idle_history(
 
 /// Runs an idle session until duration, stop request, Ctrl+C or an unrecoverable error.
 ///
-/// The playing status is always cleared and the client logs off before returning.
+/// The playing status is always cleared and the client logs off before returning. In cards
+/// mode with a `drops_source`, remaining drops are checked at each rotation, drained games
+/// are removed, and the session ends cleanly when no app is left. Apps in `force_apps`
+/// (the whitelist) are never removed by a drop check.
 pub async fn run_idle(
     session: &Session,
     plan: IdlePlan,
     store: IdleStore,
     seed: u64,
+    drops_source: Option<DropSource>,
+    force_apps: Vec<u32>,
 ) -> Result<IdleReport> {
     session.validate()?;
     let started_at = idle::unix_now();
@@ -620,6 +628,7 @@ pub async fn run_idle(
         ends_at: schedule.ends_at(),
         status: RunStatus::Running,
         last_error: None,
+        drops_remaining: Vec::new(),
     };
     store.save_state(&state)?;
 
@@ -719,6 +728,74 @@ pub async fn run_idle(
                 break None;
             }
             let now = idle::unix_now();
+            if plan.mode == IdleMode::Cards
+                && schedule.cards_rotation_due(now)
+                && !session.steam_id.trim().is_empty()
+            {
+                if let Some(source) = drops_source.as_ref() {
+                    match source.fetch_badges(&session.steam_id).await {
+                        Ok(map) => {
+                            let active: Vec<u32> = schedule
+                                .apps()
+                                .iter()
+                                .copied()
+                                .filter(|app| {
+                                    force_apps.contains(app)
+                                        || map.get(app).copied().unwrap_or(1) > 0
+                                })
+                                .collect();
+                            state.drops_remaining = schedule
+                                .apps()
+                                .iter()
+                                .filter_map(|app| {
+                                    map.get(app).map(|remaining| AppDrops {
+                                        app_id: *app,
+                                        remaining: *remaining,
+                                    })
+                                })
+                                .collect();
+                            if active.is_empty() {
+                                end = IdleEnd::Drained;
+                                break None;
+                            }
+                            if active != schedule.apps() {
+                                let previous = schedule.current_app();
+                                let next = schedule.replace_apps(now, active.clone());
+                                if let (Some(previous), Some(next)) = (previous, next) {
+                                    if previous != next {
+                                        record_idle_history(
+                                            &store,
+                                            previous,
+                                            plan.mode,
+                                            history_since,
+                                            now,
+                                            "drops-refresh",
+                                        )?;
+                                        history_app = Some(next);
+                                        history_since = now;
+                                    }
+                                    if let Err(error) = client.games_played(vec![next]).await {
+                                        break Some(redact::redact(
+                                            &map_steam_error(error).to_string(),
+                                        ));
+                                    }
+                                    eprintln!("Now idling {next} in card mode (drops refreshed).");
+                                }
+                                state.apps = active;
+                                state.current_apps = schedule.playing();
+                                state.updated_at = now;
+                                store.save_state(&state)?;
+                            }
+                        }
+                        Err(error) => {
+                            eprintln!(
+                                "Could not refresh card drops: {}",
+                                redact::redact(&error.to_string())
+                            );
+                        }
+                    }
+                }
+            }
             let events = schedule.tick(now);
             let mut connection_error: Option<String> = None;
             for event in events {
@@ -757,7 +834,10 @@ pub async fn run_idle(
                     }
                 }
             }
-            if matches!(end, IdleEnd::Finished | IdleEnd::Failed(_)) {
+            if matches!(
+                end,
+                IdleEnd::Finished | IdleEnd::Drained | IdleEnd::Failed(_)
+            ) {
                 break None;
             }
             if schedule.is_finished(now) {
@@ -846,6 +926,7 @@ pub async fn run_idle(
     let reason = match &end {
         IdleEnd::Stopped => "stopped",
         IdleEnd::Finished => "finished",
+        IdleEnd::Drained => "no-card-drops",
         IdleEnd::Failed(_) => "failed",
     };
     if plan.mode == IdleMode::Cards {
@@ -860,7 +941,7 @@ pub async fn run_idle(
 
     let (status, error) = match end {
         IdleEnd::Stopped => (RunStatus::Stopped, None),
-        IdleEnd::Finished => (RunStatus::Finished, None),
+        IdleEnd::Finished | IdleEnd::Drained => (RunStatus::Finished, None),
         IdleEnd::Failed(message) => (RunStatus::Failed, Some(message)),
     };
     state.status = status;
@@ -875,7 +956,7 @@ pub async fn run_idle(
     Ok(IdleReport {
         status,
         mode: plan.mode,
-        apps: plan.apps,
+        apps: schedule.plan().apps.clone(),
         started_at,
         ended_at,
         seconds: ended_at.saturating_sub(started_at),

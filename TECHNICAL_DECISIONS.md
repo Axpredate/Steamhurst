@@ -27,11 +27,11 @@
   `ClientStoreUserStats2` through its public `send_request_and_wait`. `steam-enums` supplies
   the message IDs. No protocol crate change was needed. Live verification is still pending.
 
-## TD-003 - CLI first, native Android wrapper later
+## TD-003 - CLI first; native Android wrapper dropped
 
-- **Status:** Accepted
-- **Decision:** Ship the cross-platform CLI first. An Android wrapper calls the same core only
-  after login, idling and achievements are stable.
+- **Status:** Dropped (Android wrapper plan removed by the owner)
+- **Decision:** Ship the cross-platform CLI and the native desktop UI. Do not build an Android
+  APK wrapper. Targets are desktop (Windows and Linux) and portable Linux ARM64.
 
 ## TD-004 - Local data and config folders with environment overrides
 
@@ -97,5 +97,43 @@
 - **Completions:** `clap_complete` 4.x generates scripts from the clap command definition via
   `steamhurst completions <shell>`. The crate uses MIT or Apache-2.0.
 - **Portable settings:** Data and config already use `STEAMHURST_DATA_DIR` and
-  `STEAMHURST_CONFIG_DIR`. Settings import/export is deferred because no user settings file
-  exists yet.
+  `STEAMHURST_CONFIG_DIR`. Settings import/export is deferred; `settings.json` now exists but
+  import/export is not implemented.
+
+## TD-011 - Card drops, playtime and the Steam Web API key
+
+- **Status:** Accepted and implemented (P6); live check pending
+- **Decision:** Read remaining card drops from `IPlayerService/GetBadges` (`cards_remaining` on
+  non-foil badges) and playtime from `GetOwnedGames`. Both need a free Steam Web API key. The
+  key is read from `STEAMHURST_STEAM_API_KEY` or the OS keyring (`api-key set`), never from
+  `settings.json`. Request errors strip the URL so the key cannot leak.
+- **Idle integration:** Card mode checks drops again at each rotation and removes apps with
+  zero remaining drops, unless whitelisted. When no app is left the run ends cleanly with
+  reason `no-card-drops`. Without a key, drop counts stay unknown and card mode uses the
+  existing time-based rotation.
+- **Limit:** `cards_remaining` is not a documented stable field. If Steam stops returning it,
+  counts show as unknown. Purchase dates are not read, so the refund guard uses only the 2 hour
+  playtime part of Steam's policy; it also only acts when playtime is known.
+
+## TD-012 - Native egui desktop UI with Steam-extracted art
+
+- **Status:** Accepted and implemented (P6); visual and live check pending
+- **Decision:** Add an optional `ui` feature with `eframe`/`egui` 0.29 and `image` 0.25. It is
+  pure Rust with no webview, Tauri or bundled runtime. `--no-default-features` builds a small
+  CLI-only binary. Linux uses X11 (through dlopen); Wayland desktops normally provide XWayland.
+- **Artwork:** `artwork.rs` reads the local Steam folder (`STEAMHURST_STEAM_DIR`, OS defaults
+  and `libraryfolders.vdf`) and copies `<appid>_library_hero.*`, `<appid>_library_600x900.*`
+  and `<appid>_logo.*` from `appcache/librarycache` into `data/artwork`. No art downloads.
+- **Idling:** The UI spawns the normal `steamhurst idle start --explicit` child process and
+  reads `idle_state.json`. Closing the window leaves a running session alone.
+
+## TD-013 - Safety fail-safes and the provider boundary
+
+- **Status:** Accepted and implemented (P6)
+- **Decision:** Selection is a pure function in `policy.rs` over the neutral `model::Game`.
+  Rules: blacklist wins; whitelist is always kept; `skip_refundable` skips games under 120
+  minutes of recorded playtime; cards mode skips zero drops; `skip_unknown_drops` optionally
+  skips unknown counts. Settings live in `settings.json` with no secrets.
+- **Modularity:** `GameProvider` and `ProviderRegistry` mark the Steam boundary. A future store
+  adds a provider and backend module and fills the same neutral `Game` fields. Policy, CLI
+  selection and UI do not depend on Steam network types.

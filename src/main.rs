@@ -1,15 +1,19 @@
+use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::Shell;
 use steamhurst::achievements;
+use steamhurst::config::{Settings, SettingsStore};
+use steamhurst::drops::{self, DropSource, WebData};
 use steamhurst::idle::{self, IdleMode, IdlePlan, IdleStore};
+use steamhurst::model::{ClientKind, Game};
 use steamhurst::steam::{
     AccountStatus, AchievementListReport, AchievementPreview, IdleReport, LibraryReport,
 };
 use steamhurst::vault::{Backend, VaultStore};
-use steamhurst::{doctor, paths, redact, steam, VERSION};
+use steamhurst::{artwork, doctor, paths, policy, redact, steam, VERSION};
 use steamhurst::{Result, SteamhurstError};
 use zeroize::Zeroizing;
 
@@ -69,11 +73,51 @@ enum Commands {
         #[command(subcommand)]
         command: AchievementCommands,
     },
+    /// Open the desktop app with game art extracted from Steam.
+    #[command(alias = "ui")]
+    Gui,
+    /// Show remaining card drops for owned games. Needs a Steam Web API key.
+    Drops {
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Extract Steam game art (hero wallpaper, cover and logo) from the local Steam cache.
+    Artwork {
+        /// Steam app ID.
+        app_id: u32,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Manage the optional Steam Web API key used for card drop counts.
+    ApiKey {
+        #[command(subcommand)]
+        command: ApiKeyCommands,
+    },
     /// Generate shell completions to standard output.
     Completions {
         /// Target shell: bash, elvish, fish, powershell or zsh.
         #[arg(value_enum)]
         shell: Shell,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ApiKeyCommands {
+    /// Read a Steam Web API key without echo and save it in the OS keyring.
+    Set,
+    /// Show where the key comes from without printing it.
+    Status {
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove the key from the OS keyring.
+    Clear {
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -93,6 +137,12 @@ enum IdleCommands {
         /// Base minutes per game in cards mode (default 30, with random gaps).
         #[arg(long)]
         rotate_minutes: Option<u64>,
+        /// The apps are already chosen: skip the refund, drop and whitelist filter.
+        #[arg(long)]
+        explicit: bool,
+        /// In cards mode, also skip games whose drop count is unknown.
+        #[arg(long)]
+        strict_drops: bool,
         /// Print the final result as JSON.
         #[arg(long)]
         json: bool,
@@ -388,20 +438,37 @@ async fn run(command: Commands) -> Result<ExitCode> {
                 mode,
                 duration_minutes,
                 rotate_minutes,
+                explicit,
+                strict_drops,
                 json,
             } => {
                 let mode = IdleMode::parse(&mode).map_err(SteamhurstError::Idle)?;
-                let rotate_minutes = rotate_minutes.unwrap_or(30);
-                let rotate_base_secs = rotate_minutes.checked_mul(60).ok_or_else(|| {
-                    SteamhurstError::Idle("rotation interval is too large".to_string())
-                })?;
-                let duration_secs = match duration_minutes {
+                let settings_store = SettingsStore::new(paths::config_dir());
+                let mut settings = match settings_store.load() {
+                    Ok(settings) => settings,
+                    Err(error) => {
+                        eprintln!("Warning: {error}. Using defaults.");
+                        Settings::default()
+                    }
+                };
+                if let Some(minutes) = rotate_minutes {
+                    settings.rotate_minutes = minutes.max(1);
+                }
+                if strict_drops {
+                    settings.skip_unknown_drops = true;
+                }
+                let rotate_base_secs =
+                    settings.rotate_minutes.checked_mul(60).ok_or_else(|| {
+                        SteamhurstError::Idle("rotation interval is too large".to_string())
+                    })?;
+                let total_minutes = duration_minutes.or(settings.duration_minutes);
+                let duration_secs = match total_minutes {
                     Some(minutes) => Some(minutes.checked_mul(60).ok_or_else(|| {
                         SteamhurstError::Idle("duration is too large".to_string())
                     })?),
                     None => None,
                 };
-                let plan = IdlePlan::new(mode, apps, rotate_base_secs, duration_secs)
+                let initial_plan = IdlePlan::new(mode, apps, rotate_base_secs, duration_secs)
                     .map_err(SteamhurstError::Idle)?;
                 let store = IdleStore::new(paths::data_dir());
                 let now = idle::unix_now();
@@ -414,7 +481,86 @@ async fn run(command: Commands) -> Result<ExitCode> {
                     }
                 }
                 let session = load_session(&VaultStore::new(paths::data_dir()))?;
-                let report = steam::run_idle(&session, plan, store, idle::random_seed()).await?;
+                let api_key = drops::load_api_key();
+                let mut drops_source: Option<DropSource> = None;
+                let mut force_apps: Vec<u32> = Vec::new();
+                let plan = if explicit {
+                    initial_plan
+                } else {
+                    let (names, steam_id) = match steam::fetch_library(&session).await {
+                        Ok(report) => (
+                            report
+                                .games
+                                .into_iter()
+                                .map(|game| (game.app_id, game.name))
+                                .collect::<BTreeMap<u32, String>>(),
+                            report.steam_id,
+                        ),
+                        Err(error) => {
+                            eprintln!(
+                                "Warning: could not read game names: {}",
+                                redact::redact(&error.to_string())
+                            );
+                            (BTreeMap::new(), session.steam_id.clone())
+                        }
+                    };
+                    let web = match &api_key {
+                        Some(key) if !steam_id.trim().is_empty() => {
+                            let (data, warnings) = drops::fetch_web_data(key, &steam_id).await;
+                            for warning in warnings {
+                                eprintln!("Warning: {}", redact::redact(&warning));
+                            }
+                            data
+                        }
+                        _ => {
+                            eprintln!(
+                                "Tip: run `steamhurst api-key set` to read card drops and playtime for the safety checks."
+                            );
+                            WebData::default()
+                        }
+                    };
+                    let games: Vec<Game> = initial_plan
+                        .apps
+                        .iter()
+                        .map(|app_id| Game {
+                            client: ClientKind::Steam,
+                            app_id: *app_id,
+                            name: names
+                                .get(app_id)
+                                .cloned()
+                                .unwrap_or_else(|| format!("App {app_id}")),
+                            remaining_drops: web.drops_remaining.get(app_id).copied(),
+                            playtime_minutes: web.playtime_minutes.get(app_id).copied(),
+                        })
+                        .collect();
+                    let selection = policy::select_apps(&games, mode, &settings);
+                    if !selection.skipped.is_empty() {
+                        eprintln!("Skipped: {}", selection.skipped_summary());
+                    }
+                    if selection.selected.is_empty() {
+                        return Err(SteamhurstError::Idle(format!(
+                            "no games left after the safety checks: {}",
+                            selection.skipped_summary()
+                        )));
+                    }
+                    if mode == IdleMode::Cards {
+                        if let (Some(key), true) = (api_key.clone(), !steam_id.trim().is_empty()) {
+                            drops_source = Some(DropSource::new(key));
+                            force_apps = settings.whitelist.clone();
+                        }
+                    }
+                    IdlePlan::new(mode, selection.selected, rotate_base_secs, duration_secs)
+                        .map_err(SteamhurstError::Idle)?
+                };
+                let report = steam::run_idle(
+                    &session,
+                    plan,
+                    store,
+                    idle::random_seed(),
+                    drops_source,
+                    force_apps,
+                )
+                .await?;
                 print_idle_report(&report, json)?;
                 Ok(ExitCode::SUCCESS)
             }
@@ -462,6 +608,17 @@ async fn run(command: Commands) -> Result<ExitCode> {
                             .join(", ")
                     };
                     println!("Current: {current}");
+                    if !state.drops_remaining.is_empty() {
+                        println!(
+                            "Drops remaining: {}",
+                            state
+                                .drops_remaining
+                                .iter()
+                                .map(|item| format!("{}={}", item.app_id, item.remaining))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        );
+                    }
                     println!(
                         "Started: {} ({} seconds ago)",
                         state.started_at,
@@ -520,6 +677,173 @@ async fn run(command: Commands) -> Result<ExitCode> {
                             redact::redact(&record.reason)
                         );
                     }
+                }
+                Ok(ExitCode::SUCCESS)
+            }
+        },
+        Commands::Gui => {
+            #[cfg(feature = "ui")]
+            {
+                steamhurst::ui::run().map_err(SteamhurstError::Message)?;
+                Ok(ExitCode::SUCCESS)
+            }
+            #[cfg(not(feature = "ui"))]
+            {
+                Err(SteamhurstError::Message(
+                    "This build has no desktop UI. Build with the default `ui` feature."
+                        .to_string(),
+                ))
+            }
+        }
+        Commands::Drops { json } => {
+            let key = drops::load_api_key().ok_or_else(|| {
+                SteamhurstError::Message(
+                    "Steam Web API key not set. Run `steamhurst api-key set` or set STEAMHURST_STEAM_API_KEY."
+                        .to_string(),
+                )
+            })?;
+            let session = load_session(&VaultStore::new(paths::data_dir()))?;
+            let steam_id = if session.steam_id.trim().is_empty() {
+                steam::verify_session(&session).await?.steam_id
+            } else {
+                session.steam_id.clone()
+            };
+            let badges = drops::fetch_badges(&key, &steam_id).await?;
+            let owned = drops::fetch_owned_games(&key, &steam_id)
+                .await
+                .unwrap_or_default();
+            let names: BTreeMap<u32, String> = owned
+                .iter()
+                .filter_map(|game| game.name.clone().map(|name| (game.app_id, name)))
+                .collect();
+            let playtime: BTreeMap<u32, u32> = owned
+                .iter()
+                .filter_map(|game| game.playtime_minutes.map(|minutes| (game.app_id, minutes)))
+                .collect();
+            let mut rows: Vec<serde_json::Value> = badges
+                .iter()
+                .map(|(app_id, remaining)| {
+                    serde_json::json!({
+                        "app_id": app_id,
+                        "name": names.get(app_id),
+                        "remaining_drops": remaining,
+                        "playtime_minutes": playtime.get(app_id),
+                    })
+                })
+                .collect();
+            rows.sort_by(|left, right| {
+                let left_key = (
+                    left["remaining_drops"].as_u64().unwrap_or(0),
+                    left["name"].as_str().unwrap_or("").to_lowercase(),
+                );
+                let right_key = (
+                    right["remaining_drops"].as_u64().unwrap_or(0),
+                    right["name"].as_str().unwrap_or("").to_lowercase(),
+                );
+                right_key.cmp(&left_key)
+            });
+            if json {
+                println!("{}", serde_json::to_string_pretty(&rows)?);
+            } else {
+                let with_drops = rows
+                    .iter()
+                    .filter(|row| row["remaining_drops"].as_u64().unwrap_or(0) > 0)
+                    .count();
+                println!("{with_drops} game(s) with card drops remaining:");
+                for row in &rows {
+                    let app_id = row["app_id"].as_u64().unwrap_or(0);
+                    let name = row["name"]
+                        .as_str()
+                        .map(redact::redact)
+                        .unwrap_or_else(|| format!("App {app_id}"));
+                    let remaining = row["remaining_drops"].as_u64().unwrap_or(0);
+                    let minutes = row["playtime_minutes"]
+                        .as_u64()
+                        .map(|minutes| format!(", {} min played", minutes))
+                        .unwrap_or_default();
+                    println!("{app_id}\t{name}\t{remaining} drops{minutes}");
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Commands::Artwork { app_id, json } => {
+            let store = artwork::ArtworkStore::detect(paths::data_dir());
+            let extracted = store.extract(app_id)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "artwork": extracted,
+                        "steam_roots": store.roots(),
+                    }))?
+                );
+            } else if extracted.is_empty() {
+                if store.roots().is_empty() {
+                    println!(
+                        "No Steam folder found. Set STEAMHURST_STEAM_DIR to your Steam folder."
+                    );
+                } else {
+                    println!(
+                        "No Steam art found for app {app_id}. Start Steam and open the game page once, then try again."
+                    );
+                }
+            } else {
+                println!("Steam art for app {app_id}:");
+                if let Some(path) = &extracted.hero {
+                    println!("  wallpaper: {}", path.display());
+                }
+                if let Some(path) = &extracted.cover {
+                    println!("  cover: {}", path.display());
+                }
+                if let Some(path) = &extracted.logo {
+                    println!("  logo: {}", path.display());
+                }
+                if let Some(source) = &extracted.source {
+                    println!("  extracted from: {}", source.display());
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Commands::ApiKey { command } => match command {
+            ApiKeyCommands::Set => {
+                let key = Zeroizing::new(
+                    rpassword::prompt_password("Steam Web API key: ").map_err(|error| {
+                        SteamhurstError::Message(format!("could not read the key: {error}"))
+                    })?,
+                );
+                drops::save_api_key(key.trim())?;
+                println!("Steam Web API key saved in the OS keyring.");
+                Ok(ExitCode::SUCCESS)
+            }
+            ApiKeyCommands::Status { json } => {
+                let status = drops::api_key_status();
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "status": status,
+                            "environment_variable": drops::API_KEY_ENV,
+                        }))?
+                    );
+                } else {
+                    println!(
+                        "Steam Web API key: {status:?} (environment variable {})",
+                        drops::API_KEY_ENV
+                    );
+                }
+                Ok(ExitCode::SUCCESS)
+            }
+            ApiKeyCommands::Clear { json } => {
+                let removed = drops::clear_api_key()?;
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({"removed": removed}))?
+                    );
+                } else if removed {
+                    println!("Steam Web API key removed from the OS keyring.");
+                } else {
+                    println!("No Steam Web API key was saved in the OS keyring.");
                 }
                 Ok(ExitCode::SUCCESS)
             }

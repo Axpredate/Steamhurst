@@ -239,6 +239,29 @@ impl IdleSchedule {
         }
     }
 
+    /// Current card-mode app list (it can shrink when drops run out).
+    pub fn apps(&self) -> &[u32] {
+        &self.plan.apps
+    }
+
+    /// True when the card rotation timer is due at `now`.
+    pub fn cards_rotation_due(&self, now: u64) -> bool {
+        self.plan.mode == IdleMode::Cards && self.rotates_at.is_some_and(|at| now >= at)
+    }
+
+    /// Replaces the card-mode app list during a run and starts at the first app. Returns the
+    /// new current app. Used when a live drop check finds drained games.
+    pub fn replace_apps(&mut self, now: u64, apps: Vec<u32>) -> Option<u32> {
+        if self.plan.mode != IdleMode::Cards || apps.is_empty() {
+            return None;
+        }
+        self.plan.apps = apps;
+        self.index = 0;
+        let interval = rotation_interval(&mut self.rng, self.plan.rotate_base_secs);
+        self.rotates_at = Some(now.saturating_add(interval));
+        self.plan.apps.first().copied()
+    }
+
     /// App IDs currently shown as playing.
     pub fn playing(&self) -> Vec<u32> {
         match self.plan.mode {
@@ -314,6 +337,13 @@ pub enum RunStatus {
     Failed,
 }
 
+/// Remaining card drops for one app, saved for display in `idle status` and the UI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppDrops {
+    pub app_id: u32,
+    pub remaining: u32,
+}
+
 /// Saved idle state. No tokens are stored here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IdleState {
@@ -327,6 +357,10 @@ pub struct IdleState {
     pub status: RunStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
+    /// Last known remaining card drops. May be stale; refreshed at each card rotation when a
+    /// Steam Web API key is set.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drops_remaining: Vec<AppDrops>,
 }
 
 impl IdleState {
@@ -631,6 +665,10 @@ mod tests {
             ends_at: Some(500),
             status: RunStatus::Running,
             last_error: None,
+            drops_remaining: vec![AppDrops {
+                app_id: 440,
+                remaining: 2,
+            }],
         };
         store.save_state(&state).unwrap();
         assert_eq!(store.load_state().unwrap(), Some(state.clone()));

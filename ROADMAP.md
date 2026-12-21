@@ -1,8 +1,9 @@
 # Roadmap
 
-**Status:** P0, P1, P2, P3 and P4 packaging are implemented. P1, P2 and P3 need manual checks
-on a real account. The first tagged P4 release is pending. The repository stays private until
-the owner marks the project complete.
+**Status:** P0, P1, P2, P3, P4 packaging and P6 (drop counts, fail-safes, desktop UI) are
+implemented. P1, P2, P3, card drop counts and the UI need manual checks on a real account and
+screen. The first tagged P4 release is pending. The repository stays private until the owner
+marks the project complete.
 
 | Phase | Goal | Status |
 |---|---|---|
@@ -11,7 +12,10 @@ the owner marks the project complete.
 | P2 | Card farming and playtime idling | Implemented; live account test pending |
 | P3 | Achievements with explicit approval | Implemented; live account test pending |
 | P4 | Cross-platform releases for PC and Linux ARM64 | Implemented; first tagged release pending |
-| P5 | Optional Android app wrapper | Not started |
+| P6 | Drop counts, fail-safes, desktop UI and Steam artwork | Implemented; live and visual check pending |
+
+The optional Android APK wrapper (old P5) was dropped. Steamhurst targets desktop and portable
+Linux ARM64 with the CLI and the desktop UI only.
 
 ## P0 - Foundation
 
@@ -63,8 +67,8 @@ account on each target. A QR session start was tested against the live Steam aut
   offline CLI paths.
 
 **Remaining verification:** idle a chosen game and stop cleanly on each target. Card drop
-counts are not read from Steam yet, so card mode uses time-based rotation. Network loss recovery
-needs one live check.
+counts now refresh at each rotation when a Steam Web API key is set (P6). Network loss
+recovery needs one live check.
 
 ## P3 - Achievements
 
@@ -106,8 +110,20 @@ published with each release. Manual run `50679336122` built and verified all thr
 and their checksums. Linux x64 and ARM64 smoke tests passed. CI covers Windows x64. The first
 tag must confirm the publish job; the packaged Windows MinGW binary needs one manual run.
 
-## P5 - Optional Android wrapper
+## P6 - Card drop counts, fail-safes, desktop UI and Steam artwork
 
-- Thin native Android UI around the Rust core for direct APK install on Android devices.
-- Foreground service with a clear notification and Android Keystore token storage.
-- Not started until the CLI core is stable.
+**Status:** Implemented. Live drop counts and interactive UI use are not tested yet.
+
+- Steam Web API helpers (`drops.rs`): `GetBadges` for remaining card drops, `GetOwnedGames` for
+  playtime and names, API key from env or OS keyring, commands `drops` and `api-key`.
+- Fail-safe policy (`policy.rs`, `config.rs`, `settings.json`): blacklist, whitelist, refund
+  playtime guard (under 2 hours), zero-drop skip, optional strict unknown-drop skip. Card mode
+  refreshes drops at rotations and ends when drained.
+- Native egui desktop UI (`ui.rs`, `steamhurst gui`): cover grid, Steam hero wallpaper, drop
+  and refund badges, filters, farm plan, live idle state, settings window. Optional `ui`
+  feature; `--no-default-features` gives a CLI-only binary.
+- Local Steam artwork extraction (`artwork.rs`): library folders and `librarycache` images
+  copied to the data folder, no downloads.
+- Provider boundary (`model.rs`, `provider.rs`) for future stores beyond Steam.
+- Tests cover the new pure logic and offline CLI paths. Interactive UI and live API responses
+  still need manual checks.
