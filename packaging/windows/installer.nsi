@@ -10,9 +10,9 @@ Unicode True
 Name "Steamhurst ${VERSION}"
 Caption "Install Steamhurst ${VERSION}"
 OutFile "../../dist/steamhurst-windows-x64-setup.exe"
-InstallDir "$PROGRAMFILES64\Steamhurst"
-InstallDirRegKey HKLM "Software\Steamhurst" "Install_Dir"
-RequestExecutionLevel admin
+InstallDir "$LOCALAPPDATA\Programs\Steamhurst"
+InstallDirRegKey HKCU "Software\Steamhurst" "Install_Dir"
+RequestExecutionLevel user
 ShowInstDetails show
 ShowUninstDetails show
 
@@ -32,15 +32,15 @@ Section "Steamhurst (required)" SecMain
   File "../../dist/steamhurst-windows-x64/SECURITY.md"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
-  WriteRegStr HKLM "Software\Steamhurst" "Install_Dir" "$INSTDIR"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Steamhurst" "DisplayName" "Steamhurst"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Steamhurst" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Steamhurst" "Publisher" "Axpredate"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Steamhurst" "DisplayIcon" "$INSTDIR\steamhurst.exe"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Steamhurst" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Steamhurst" "UninstallString" '"$INSTDIR\uninstall.exe"'
-  WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Steamhurst" "NoModify" 1
-  WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Steamhurst" "NoRepair" 1
+  WriteRegStr HKCU "Software\Steamhurst" "Install_Dir" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Steamhurst" "DisplayName" "Steamhurst"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Steamhurst" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Steamhurst" "Publisher" "Axpredate"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Steamhurst" "DisplayIcon" "$INSTDIR\steamhurst.exe"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Steamhurst" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Steamhurst" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Steamhurst" "NoModify" 1
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Steamhurst" "NoRepair" 1
 SectionEnd
 
 Section "Start Menu shortcut" SecStartMenu
@@ -64,6 +64,11 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\Steamhurst\Uninstall Steamhurst.lnk"
   RMDir "$SMPROGRAMS\Steamhurst"
   Delete "$DESKTOP\Steamhurst.lnk"
-  DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Steamhurst"
-  DeleteRegKey HKLM "Software\Steamhurst"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Steamhurst"
+  DeleteRegKey HKCU "Software\Steamhurst"
 SectionEnd
+
+Function .onInstSuccess
+  IfSilent +2
+  ExecShell "open" "$INSTDIR\steamhurst.exe"
+FunctionEnd

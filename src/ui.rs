@@ -1,9 +1,10 @@
 //! Desktop UI built with egui (pure Rust, no webview).
 //!
-//! The window shows the owned library with art extracted from the local Steam cache, the
-//! remaining card-drop count per game, safety warnings and a farm control panel. Network work
-//! runs on a helper thread so the window stays responsive. Idling runs as the normal
-//! `steamhurst idle start` child process, so state, stop and history stay in one place.
+//! The window has three pages in a left sidebar: Home (one-click idling and onboarding),
+//! Your games (library with art, drops and safety marks) and Settings (account, Steam Web API
+//! key, lists and about). Network work runs on a helper thread so the window stays responsive.
+//! Idling runs as the normal `steamhurst idle start` child process, so state, stop and history
+//! stay in one place.
 
 use std::fs;
 use std::path::Path;
@@ -22,7 +23,6 @@ use crate::idle::{self, IdleMode, IdleState, IdleStore};
 use crate::model::{Game, REFUND_PLAYTIME_MINUTES};
 use crate::paths;
 use crate::policy;
-use crate::provider::ProviderRegistry;
 use crate::session::Session;
 use crate::steam;
 use crate::vault::{Backend, VaultStore};
@@ -37,7 +37,15 @@ const WARN: Color32 = Color32::from_rgb(245, 179, 66);
 const DANGER: Color32 = Color32::from_rgb(239, 108, 108);
 const TEXT: Color32 = Color32::from_rgb(232, 238, 248);
 const MUTED: Color32 = Color32::from_rgb(148, 163, 184);
+const BORDER: Color32 = Color32::from_rgb(38, 49, 74);
 const MAX_COVER_TEXTURES: usize = 120;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Home,
+    Games,
+    Settings,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Filter {
@@ -79,8 +87,8 @@ struct GameEntry {
 pub fn run() -> std::result::Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1280.0, 820.0])
-            .with_min_inner_size([1020.0, 660.0])
+            .with_inner_size([1300.0, 840.0])
+            .with_min_inner_size([1000.0, 660.0])
             .with_title("Steamhurst"),
         ..Default::default()
     };
@@ -93,13 +101,13 @@ pub fn run() -> std::result::Result<(), String> {
 }
 
 struct App {
-    registry: ProviderRegistry,
     data_dir: std::path::PathBuf,
     art_store: ArtworkStore,
     settings_store: SettingsStore,
     settings: Settings,
     whitelist_text: String,
     blacklist_text: String,
+    page: Page,
     session: Option<Session>,
     login_notice: String,
     needs_passphrase: bool,
@@ -126,7 +134,6 @@ struct App {
     mode: IdleMode,
     rotate_minutes: u64,
     duration_text: String,
-    show_settings: bool,
     child: Option<Child>,
     idle_state: Option<IdleState>,
     idle_running: bool,
@@ -148,13 +155,13 @@ impl App {
             .map(|minutes| minutes.to_string())
             .unwrap_or_default();
         let mut app = Self {
-            registry: ProviderRegistry::with_builtin(),
             data_dir: data_dir.clone(),
             art_store: ArtworkStore::detect(&data_dir),
             settings_store,
             whitelist_text: join_ids(&settings.whitelist),
             blacklist_text: join_ids(&settings.blacklist),
             settings,
+            page: Page::Home,
             session: None,
             login_notice: String::new(),
             needs_passphrase: false,
@@ -179,9 +186,8 @@ impl App {
             warnings: Vec::new(),
             status: "Ready.".to_string(),
             mode,
-            rotate_minutes: 30,
+            rotate_minutes: settings.rotate_minutes.max(1),
             duration_text,
-            show_settings: false,
             child: None,
             idle_state: None,
             idle_running: false,
@@ -313,6 +319,7 @@ impl App {
                         self.pending_session = None;
                         self.login_notice.clear();
                         self.qr_status.clear();
+                        self.page = Page::Home;
                         self.status = "Signed in. Reading library and card drops...".to_string();
                         self.refresh(ctx);
                     }
@@ -358,6 +365,7 @@ impl App {
                 self.save_notice.clear();
                 self.login_notice.clear();
                 self.session = Some(session);
+                self.page = Page::Home;
                 self.status = "Signed in. Reading library and card drops...".to_string();
                 self.refresh(ctx);
             }
@@ -455,7 +463,7 @@ impl App {
                     .or_else(|| self.games.first())
                     .map(|entry| entry.game.app_id);
                 self.status = format!(
-                    "{} games loaded for {} ({}). Select games and press Start idling.",
+                    "{} games loaded for {} ({}).",
                     self.games.len(),
                     account,
                     steam_id
@@ -620,48 +628,113 @@ impl App {
         self.save_settings();
     }
 
-    fn draw_top(&mut self, ctx: &egui::Context) {
-        let mut refresh = false;
-        let mut open_settings = false;
-        egui::TopBottomPanel::top("top")
+    fn draw_nav(&mut self, ctx: &egui::Context) {
+        let mut go: Option<Page> = None;
+        egui::SidePanel::left("nav")
+            .exact_width(212.0)
+            .resizable(false)
             .frame(
                 egui::Frame::none()
                     .fill(PANEL)
-                    .inner_margin(egui::Margin::symmetric(18.0, 12.0)),
+                    .inner_margin(egui::Margin::same(14.0)),
+            )
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new("STEAMHURST")
+                        .size(21.0)
+                        .strong()
+                        .color(ACCENT),
+                );
+                ui.label(RichText::new("calm card farming").size(11.0).color(MUTED));
+                ui.add_space(22.0);
+                for (page, label, hint) in [
+                    (Page::Home, "Home", "Start idling and see live status"),
+                    (
+                        Page::Games,
+                        "Your games",
+                        "Library, card drops and safety marks",
+                    ),
+                    (Page::Settings, "Settings", "Account, Web API key and lists"),
+                ] {
+                    let active = self.page == page;
+                    let button = egui::Button::new(RichText::new(label).size(15.0).strong().color(
+                        if active {
+                            Color32::from_rgb(8, 20, 20)
+                        } else {
+                            TEXT
+                        },
+                    ))
+                    .fill(if active { ACCENT } else { Color32::TRANSPARENT })
+                    .min_size(Vec2::new(ui.available_width(), 38.0))
+                    .rounding(Rounding::same(10.0));
+                    if ui.add(button).on_hover_text(hint).clicked() {
+                        go = Some(page);
+                    }
+                    ui.add_space(4.0);
+                }
+                ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+                    ui.label(
+                        RichText::new(format!("Steamhurst v{}", env!("CARGO_PKG_VERSION")))
+                            .size(10.0)
+                            .color(MUTED),
+                    );
+                    ui.add_space(8.0);
+                    if let Some(session) = &self.session {
+                        egui::Frame::none()
+                            .fill(CARD)
+                            .rounding(Rounding::same(10.0))
+                            .inner_margin(egui::Margin::same(10.0))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.label(
+                                    RichText::new(truncate(&session.account_name, 20))
+                                        .size(13.0)
+                                        .strong()
+                                        .color(TEXT),
+                                );
+                                ui.label(RichText::new("Signed in").size(11.0).color(ACCENT));
+                            });
+                    }
+                    if self.idle_running {
+                        ui.add_space(6.0);
+                        pill(ui, "IDLING NOW", ACCENT);
+                    }
+                });
+            });
+        if let Some(page) = go {
+            self.page = page;
+        }
+    }
+
+    fn draw_header(&mut self, ctx: &egui::Context) {
+        let (title, subtitle) = match self.page {
+            Page::Home => (
+                "Home",
+                "Pick your games, press Start, and Steamhurst does the rest.",
+            ),
+            Page::Games => (
+                "Your games",
+                "Click a game to preview it. Use the boxes to choose what to idle.",
+            ),
+            Page::Settings => (
+                "Settings",
+                "Your account, the Steam Web API key, safety lists and app info.",
+            ),
+        };
+        let mut refresh = false;
+        egui::TopBottomPanel::top("header")
+            .frame(
+                egui::Frame::none()
+                    .fill(BG)
+                    .inner_margin(egui::Margin::symmetric(22.0, 12.0)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("STEAMHURST")
-                            .size(22.0)
-                            .strong()
-                            .color(ACCENT),
-                    );
-                    ui.label(RichText::new("calm card farming").size(12.0).color(MUTED));
-                    ui.add_space(18.0);
-                    if let Some(session) = &self.session {
-                        pill(
-                            ui,
-                            &format!("{}  ·  {}", session.account_name, session.steam_id),
-                            ACCENT,
-                        );
-                    } else {
-                        pill(ui, "Not signed in", WARN);
-                    }
-                    if self.idle_running {
-                        pill(ui, "IDLING", ACCENT);
-                    }
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(title).size(24.0).strong().color(TEXT));
+                        ui.label(RichText::new(subtitle).size(12.0).color(MUTED));
+                    });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(RichText::new("Settings").color(TEXT))
-                                    .fill(CARD)
-                                    .rounding(Rounding::same(8.0)),
-                            )
-                            .clicked()
-                        {
-                            open_settings = true;
-                        }
                         if ui
                             .add_enabled(
                                 !self.loading,
@@ -676,9 +749,13 @@ impl App {
                                 .fill(CARD)
                                 .rounding(Rounding::same(8.0)),
                             )
+                            .on_hover_text("Read your Steam library and card drops again")
                             .clicked()
                         {
                             refresh = true;
+                        }
+                        if self.idle_running {
+                            pill(ui, "IDLING", ACCENT);
                         }
                     });
                 });
@@ -686,17 +763,34 @@ impl App {
         if refresh {
             self.refresh(ctx);
         }
-        if open_settings {
-            self.whitelist_text = join_ids(&self.settings.whitelist);
-            self.blacklist_text = join_ids(&self.settings.blacklist);
-            self.show_settings = true;
-        }
     }
 
-    fn draw_sidebar(&mut self, ctx: &egui::Context) {
-        let mut start = false;
-        let mut stop = false;
-        let mut settings_changed = false;
+    fn draw_status_bar(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::bottom("statusbar")
+            .frame(
+                egui::Frame::none()
+                    .fill(PANEL)
+                    .inner_margin(egui::Margin::symmetric(18.0, 6.0)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(truncate(&self.status, 120))
+                            .size(11.0)
+                            .color(MUTED),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new("Unofficial app. Not made by Valve.")
+                                .size(10.0)
+                                .color(MUTED),
+                        );
+                    });
+                });
+            });
+    }
+
+    fn draw_home(&mut self, ctx: &egui::Context) {
         let selected_count = self.games.iter().filter(|entry| entry.selected).count();
         let selected_drops: u32 = self
             .games
@@ -709,156 +803,124 @@ impl App {
             .iter()
             .filter(|entry| entry.selected)
             .all(|entry| entry.game.remaining_drops.is_some());
-        egui::SidePanel::left("side")
-            .exact_width(264.0)
-            .resizable(false)
+        let total_drops: u32 = self
+            .games
+            .iter()
+            .filter_map(|entry| entry.game.remaining_drops)
+            .sum();
+        let with_drops = self
+            .games
+            .iter()
+            .filter(|entry| entry.game.remaining_drops.is_some_and(|left| left > 0))
+            .count();
+        let idle_state = self.idle_state.clone();
+        let idle_running = self.idle_running;
+        let loading = self.loading;
+        let warnings = self.warnings.clone();
+        let api_key_present = self.api_key_present;
+
+        struct QuickRow {
+            app_id: u32,
+            name: String,
+            drops: Option<u32>,
+            selected: bool,
+        }
+        let mut quick: Vec<QuickRow> = self
+            .games
+            .iter()
+            .map(|entry| QuickRow {
+                app_id: entry.game.app_id,
+                name: entry.game.name.clone(),
+                drops: entry.game.remaining_drops,
+                selected: entry.selected,
+            })
+            .collect();
+        quick.sort_by(|left, right| {
+            let key = |drops: Option<u32>| match drops {
+                Some(left) if left > 0 => (0u8, u32::MAX - left),
+                None => (1u8, 0),
+                Some(_) => (2u8, 0),
+            };
+            key(left.drops)
+                .cmp(&key(right.drops))
+                .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+        });
+
+        let mut start = false;
+        let mut stop = false;
+        let mut go_settings = false;
+        let mut go_games = false;
+        let mut settings_changed = false;
+        let mut mode = self.mode;
+        let mut toggles: Vec<(u32, bool)> = Vec::new();
+        let mut preview_clicked: Option<u32> = None;
+        let mut select_all_drops = false;
+        let mut clear_selection = false;
+
+        egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
-                    .fill(PANEL)
-                    .inner_margin(egui::Margin::same(16.0)),
+                    .fill(BG)
+                    .inner_margin(egui::Margin::symmetric(22.0, 14.0)),
             )
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false; 2])
                     .show(ui, |ui| {
-                        section_label(ui, "FARM PLAN");
-                        ui.add_space(6.0);
-                        egui::ComboBox::from_label("Mode")
-                            .selected_text(match self.mode {
-                                IdleMode::Cards => "Cards (one game at a time)",
-                                IdleMode::Playtime => "Playtime (up to 32 together)",
-                            })
-                            .show_ui(ui, |ui| {
-                                if ui
-                                    .selectable_value(&mut self.mode, IdleMode::Cards, "Cards (one game at a time)")
-                                    .changed()
-                                {
-                                    self.settings.mode = "cards".to_string();
-                                    settings_changed = true;
-                                }
-                                if ui
-                                    .selectable_value(&mut self.mode, IdleMode::Playtime, "Playtime (up to 32 together)")
-                                    .changed()
-                                {
-                                    self.settings.mode = "playtime".to_string();
-                                    settings_changed = true;
+                        if !warnings.is_empty() {
+                            card(ui, |ui| {
+                                section_label(ui, "NOTES");
+                                for warning in &warnings {
+                                    ui.label(RichText::new(warning).size(12.0).color(WARN));
                                 }
                             });
-                        if self.mode == IdleMode::Cards {
-                            ui.add_space(8.0);
-                            ui.label(RichText::new("Minutes per game").size(12.0).color(MUTED));
-                            if ui
-                                .add(egui::Slider::new(&mut self.rotate_minutes, 5..=120))
-                                .changed()
-                            {
-                                self.settings.rotate_minutes = self.rotate_minutes;
-                                settings_changed = true;
-                            }
-                            ui.label(
-                                RichText::new("Random gaps of up to 20% keep rotation natural.")
-                                    .size(11.0)
-                                    .color(MUTED),
-                            );
+                            ui.add_space(12.0);
                         }
-                        ui.add_space(10.0);
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Stop after").size(12.0).color(MUTED));
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.duration_text)
-                                    .hint_text("unlimited")
-                                    .desired_width(74.0),
-                            );
-                            ui.label(RichText::new("min").size(12.0).color(MUTED));
-                        });
-                        ui.add_space(14.0);
-                        egui::Frame::none()
-                            .fill(CARD)
-                            .rounding(Rounding::same(10.0))
-                            .inner_margin(egui::Margin::same(12.0))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(selected_count.to_string()).size(22.0).strong().color(ACCENT));
-                                    ui.label(RichText::new("games selected").size(12.0).color(MUTED));
-                                });
-                                let drops_text = if selected_count == 0 {
-                                    "No games selected".to_string()
-                                } else if known_drops {
-                                    format!("{selected_drops} card drops remaining")
+
+                        if !loading && (!api_key_present || selected_count == 0) {
+                            card(ui, |ui| {
+                                section_label(ui, "GETTING STARTED");
+                                ui.add_space(6.0);
+                                row_status(ui, true, "Steam account connected");
+                                let mut action_settings = false;
+                                let mut action_games = false;
+                                if api_key_present {
+                                    row_status(ui, true, "Steam Web API key added");
                                 } else {
-                                    format!("{selected_drops}+ card drops known")
-                                };
-                                ui.label(RichText::new(drops_text).size(12.0).color(TEXT));
+                                    row_status(ui, false, "Add a free Steam Web API key (optional, shows card drops)");
+                                    action_settings = ui
+                                        .add(
+                                            egui::Button::new(RichText::new("Open Settings").color(TEXT))
+                                                .fill(CARD_HOVER)
+                                                .rounding(Rounding::same(8.0)),
+                                        )
+                                        .clicked();
+                                }
+                                if selected_count > 0 {
+                                    row_status(ui, true, "Games picked for idling");
+                                } else {
+                                    row_status(ui, false, "Pick games to idle");
+                                    action_games = ui
+                                        .add(
+                                            egui::Button::new(RichText::new("Open Your games").color(TEXT))
+                                                .fill(CARD_HOVER)
+                                                .rounding(Rounding::same(8.0)),
+                                        )
+                                        .clicked();
+                                }
+                                if action_settings {
+                                    go_settings = true;
+                                }
+                                if action_games {
+                                    go_games = true;
+                                }
                             });
-                        ui.add_space(12.0);
-                        section_label(ui, "FAIL-SAFES");
-                        if ui
-                            .checkbox(
-                                &mut self.settings.skip_refundable,
-                                "Skip low-playtime games (refund risk)",
-                            )
-                            .changed()
-                        {
-                            settings_changed = true;
+                            ui.add_space(12.0);
                         }
-                        if ui
-                            .checkbox(
-                                &mut self.settings.skip_unknown_drops,
-                                "Cards: skip games with unknown drops",
-                            )
-                            .changed()
-                        {
-                            settings_changed = true;
-                        }
-                        ui.label(
-                            RichText::new(
-                                "Whitelisted games are always kept (unless blacklisted). Manage lists in Settings.",
-                            )
-                            .size(11.0)
-                            .color(MUTED),
-                        );
-                        ui.add_space(16.0);
-                        let can_start = self.session.is_some()
-                            && selected_count > 0
-                            && !self.idle_running
-                            && !self.loading;
-                        if ui
-                            .add_enabled(
-                                can_start,
-                                egui::Button::new(
-                                    RichText::new("  Start idling  ")
-                                        .size(16.0)
-                                        .strong()
-                                        .color(Color32::from_rgb(8, 20, 20)),
-                                )
-                                .fill(ACCENT)
-                                .min_size(Vec2::new(ui.available_width(), 42.0))
-                                .rounding(Rounding::same(10.0)),
-                            )
-                            .clicked()
-                        {
-                            start = true;
-                        }
-                        if self.idle_running
-                            && ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("  Stop idling  ")
-                                            .size(15.0)
-                                            .strong()
-                                            .color(TEXT),
-                                    )
-                                    .fill(Color32::from_rgb(90, 42, 42))
-                                    .min_size(Vec2::new(ui.available_width(), 38.0))
-                                    .rounding(Rounding::same(10.0)),
-                                )
-                                .clicked()
-                        {
-                            stop = true;
-                        }
-                        ui.add_space(12.0);
-                        if let Some(state) = &self.idle_state {
-                            if self.idle_running {
-                                let elapsed = idle::unix_now().saturating_sub(state.started_at);
+
+                        if let Some(state) = idle_state.as_ref().filter(|_| idle_running) {
+                                let now = idle::unix_now();
+                                let elapsed = now.saturating_sub(state.started_at);
                                 let apps = state
                                     .current_apps
                                     .iter()
@@ -871,52 +933,376 @@ impl App {
                                     })
                                     .collect::<Vec<_>>()
                                     .join(", ");
+                                let time_left = state
+                                    .ends_at
+                                    .map(|end| format!("{} left", format_duration(end.saturating_sub(now))))
+                                    .unwrap_or_else(|| "No time limit".to_string());
                                 egui::Frame::none()
                                     .fill(ACCENT_DARK)
-                                    .rounding(Rounding::same(10.0))
-                                    .inner_margin(egui::Margin::same(10.0))
+                                    .rounding(Rounding::same(14.0))
+                                    .stroke(Stroke::new(1.5_f32, ACCENT))
+                                    .inner_margin(egui::Margin::same(18.0))
                                     .show(ui, |ui| {
-                                        ui.label(RichText::new("Now idling").size(11.0).color(ACCENT));
-                                        ui.label(RichText::new(apps).size(13.0).strong().color(TEXT));
+                                        ui.set_width(ui.available_width());
+                                        ui.horizontal(|ui| {
+                                            ui.vertical(|ui| {
+                                                ui.label(RichText::new("IDLING NOW").size(12.0).strong().color(ACCENT));
+                                                ui.label(RichText::new(truncate(&apps, 70)).size(20.0).strong().color(TEXT));
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "Mode: {}  ·  {} running  ·  {}",
+                                                        match state.mode {
+                                                            IdleMode::Cards => "farm cards",
+                                                            IdleMode::Playtime => "boost playtime",
+                                                        },
+                                                        format_duration(elapsed),
+                                                        time_left
+                                                    ))
+                                                    .size(12.0)
+                                                    .color(TEXT),
+                                                );
+                                                if !state.drops_remaining.is_empty() {
+                                                    let drops = state
+                                                        .drops_remaining
+                                                        .iter()
+                                                        .map(|item| format!("{}: {} drops", item.app_id, item.remaining))
+                                                        .collect::<Vec<_>>()
+                                                        .join("  ·  ");
+                                                    ui.label(RichText::new(drops).size(11.0).color(TEXT));
+                                                }
+                                            });
+                                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            RichText::new("  Stop idling  ")
+                                                                .size(15.0)
+                                                                .strong()
+                                                                .color(TEXT),
+                                                        )
+                                                        .fill(Color32::from_rgb(90, 42, 42))
+                                                        .min_size(Vec2::new(150.0, 40.0))
+                                                        .rounding(Rounding::same(10.0)),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    stop = true;
+                                                }
+                                            });
+                                        });
+                                    });
+                                ui.add_space(12.0);
+                        } else {
+                            let can_start = selected_count > 0 && !loading;
+                            card(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.vertical(|ui| {
                                         ui.label(
-                                            RichText::new(format!(
-                                                "{}  ·  {} min left",
-                                                format_duration(elapsed),
-                                                state
-                                                    .ends_at
-                                                    .map(|end| end.saturating_sub(idle::unix_now()) / 60)
-                                                    .map(|minutes| minutes.to_string())
-                                                    .unwrap_or_else(|| "no limit".to_string())
-                                            ))
-                                            .size(11.0)
-                                            .color(MUTED),
+                                            RichText::new(if can_start {
+                                                "Ready to idle"
+                                            } else if loading {
+                                                "Reading your Steam library..."
+                                            } else {
+                                                "Pick games to start"
+                                            })
+                                            .size(20.0)
+                                            .strong()
+                                            .color(TEXT),
                                         );
-                                        if !state.drops_remaining.is_empty() {
-                                            let drops = state
-                                                .drops_remaining
-                                                .iter()
-                                                .map(|item| format!("{}: {} drops", item.app_id, item.remaining))
-                                                .collect::<Vec<_>>()
-                                                .join("  ·  ");
-                                            ui.label(RichText::new(drops).size(11.0).color(TEXT));
+                                        let summary = if selected_count == 0 {
+                                            "Go to Your games and tick the games you want to idle.".to_string()
+                                        } else if known_drops {
+                                            format!(
+                                                "{selected_count} game(s) selected  ·  {selected_drops} card drop(s) remaining"
+                                            )
+                                        } else {
+                                            format!(
+                                                "{selected_count} game(s) selected  ·  add a Web API key to see exact card drops"
+                                            )
+                                        };
+                                        ui.label(RichText::new(summary).size(12.0).color(MUTED));
+                                    });
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if ui
+                                            .add_enabled(
+                                                can_start,
+                                                egui::Button::new(
+                                                    RichText::new("  Start idling  ")
+                                                        .size(17.0)
+                                                        .strong()
+                                                        .color(Color32::from_rgb(8, 20, 20)),
+                                                )
+                                                .fill(ACCENT)
+                                                .min_size(Vec2::new(180.0, 46.0))
+                                                .rounding(Rounding::same(12.0)),
+                                            )
+                                            .on_hover_text("Start idling in the background")
+                                            .clicked()
+                                        {
+                                            start = true;
                                         }
                                     });
-                            }
+                                });
+                            });
+                            ui.add_space(12.0);
                         }
-                        if !self.warnings.is_empty() {
+
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(12.0, 12.0);
+                            stat_card(ui, &self.games.len().to_string(), "Games in library", TEXT);
+                            stat_card(ui, &selected_count.to_string(), "Games selected", ACCENT);
+                            stat_card(
+                                ui,
+                                &if api_key_present {
+                                    total_drops.to_string()
+                                } else {
+                                    "?".to_string()
+                                },
+                                "Card drops left",
+                                if api_key_present { ACCENT } else { MUTED },
+                            );
+                            stat_card(
+                                ui,
+                                &if api_key_present {
+                                    with_drops.to_string()
+                                } else {
+                                    "?".to_string()
+                                },
+                                "Games with drops",
+                                if api_key_present { TEXT } else { MUTED },
+                            );
+                        });
+                        ui.add_space(14.0);
+
+                        card(ui, |ui| {
+                            section_label(ui, "WHAT DO YOU WANT TO DO?");
+                            ui.add_space(8.0);
+                            let half = ((ui.available_width() - 12.0) / 2.0).clamp(220.0, 420.0);
+                            ui.horizontal(|ui| {
+                                if choice_card(
+                                    ui,
+                                    half,
+                                    mode == IdleMode::Cards,
+                                    "Farm trading cards",
+                                    "Idles one game at a time until its card drops run out. Steamhurst rotates with random gaps.",
+                                ) {
+                                    mode = IdleMode::Cards;
+                                }
+                                if choice_card(
+                                    ui,
+                                    half,
+                                    mode == IdleMode::Playtime,
+                                    "Boost playtime",
+                                    "Shows up to 32 selected games as running at the same time to add playtime hours.",
+                                ) {
+                                    mode = IdleMode::Playtime;
+                                }
+                            });
+                            ui.add_space(12.0);
+                            ui.horizontal(|ui| {
+                                if mode == IdleMode::Cards {
+                                    ui.label(RichText::new("Minutes per game").size(12.0).color(MUTED));
+                                    if ui
+                                        .add(egui::Slider::new(&mut self.rotate_minutes, 5..=120))
+                                        .changed()
+                                    {
+                                        self.settings.rotate_minutes = self.rotate_minutes;
+                                        settings_changed = true;
+                                    }
+                                    ui.label(RichText::new("with random gaps up to 20%").size(11.0).color(MUTED));
+                                } else {
+                                    ui.label(
+                                        RichText::new("Playtime mode keeps all selected games running together.")
+                                            .size(12.0)
+                                            .color(MUTED),
+                                    );
+                                }
+                            });
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Stop after").size(12.0).color(MUTED));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.duration_text)
+                                        .hint_text("no limit")
+                                        .desired_width(84.0),
+                                );
+                                ui.label(RichText::new("minutes (leave empty for no limit)").size(11.0).color(MUTED));
+                                if ui
+                                    .button("Save plan")
+                                    .on_hover_text("Save these options for the next start")
+                                    .clicked()
+                                {
+                                    let minutes = self
+                                        .duration_text
+                                        .trim()
+                                        .parse::<u64>()
+                                        .ok()
+                                        .filter(|minutes| *minutes > 0);
+                                    self.settings.duration_minutes = minutes;
+                                    settings_changed = true;
+                                    self.status = "Plan saved.".to_string();
+                                }
+                            });
                             ui.add_space(10.0);
-                            for warning in &self.warnings {
-                                ui.label(RichText::new(warning).size(11.0).color(WARN));
+                            egui::CollapsingHeader::new(RichText::new("Safety rules").size(13.0).strong().color(TEXT))
+                                .default_open(false)
+                                .show(ui, |ui| {
+                                    if ui
+                                        .checkbox(
+                                            &mut self.settings.skip_refundable,
+                                            "Skip low-playtime games (protects new purchases)",
+                                        )
+                                        .on_hover_text("Skips games under 2 hours of playtime when a Web API key is set")
+                                        .changed()
+                                    {
+                                        settings_changed = true;
+                                    }
+                                    if ui
+                                        .checkbox(
+                                            &mut self.settings.skip_unknown_drops,
+                                            "Cards: skip games with unknown drops",
+                                        )
+                                        .changed()
+                                    {
+                                        settings_changed = true;
+                                    }
+                                    ui.label(
+                                        RichText::new(
+                                            "Whitelisted games are always kept unless blacklisted. Manage lists in Settings.",
+                                        )
+                                        .size(11.0)
+                                        .color(MUTED),
+                                    );
+                                });
+                        });
+                        ui.add_space(14.0);
+
+                        card(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                section_label(ui, "GAMES WITH CARD DROPS");
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui.button("Clear selection").clicked() {
+                                        clear_selection = true;
+                                    }
+                                    if !quick.is_empty()
+                                        && ui
+                                            .button("Pick games with drops")
+                                            .on_hover_text("Select every game that has card drops left")
+                                            .clicked()
+                                    {
+                                        select_all_drops = true;
+                                    }
+                                });
+                            });
+                            ui.add_space(4.0);
+                            if quick.is_empty() {
+                                if loading {
+                                    ui.horizontal(|ui| {
+                                        ui.spinner();
+                                        ui.label(RichText::new("Loading your games...").size(12.0).color(MUTED));
+                                    });
+                                } else {
+                                    ui.label(
+                                        RichText::new("No games loaded yet. Press Refresh at the top right.")
+                                            .size(12.0)
+                                            .color(MUTED),
+                                    );
+                                }
+                            } else {
+                                for row in quick.iter_mut().take(10) {
+                                    let is_preview = self.preview == Some(row.app_id);
+                                    let bg = if is_preview { CARD_HOVER } else { CARD };
+                                    egui::Frame::none()
+                                        .fill(bg)
+                                        .rounding(Rounding::same(8.0))
+                                        .inner_margin(egui::Margin::symmetric(10.0, 6.0))
+                                        .show(ui, |ui| {
+                                            ui.set_width(ui.available_width());
+                                            ui.horizontal(|ui| {
+                                                let mut selected = row.selected;
+                                                if ui.checkbox(&mut selected, "").changed() {
+                                                    row.selected = selected;
+                                                    toggles.push((row.app_id, selected));
+                                                }
+                                                let name = ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(truncate(&row.name, 44))
+                                                            .size(13.0)
+                                                            .color(TEXT),
+                                                    )
+                                                    .sense(egui::Sense::click()),
+                                                );
+                                                if name.clicked() {
+                                                    preview_clicked = Some(row.app_id);
+                                                }
+                                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                    let (label, color) = match row.drops {
+                                                        Some(0) => ("0 drops".to_string(), DANGER),
+                                                        Some(left) => (format!("{left} drops left"), ACCENT),
+                                                        None => ("drops unknown".to_string(), MUTED),
+                                                    };
+                                                    ui.label(RichText::new(label).size(11.0).color(color));
+                                                });
+                                            });
+                                        });
+                                    ui.add_space(4.0);
+                                }
+                                if quick.len() > 10 {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "Showing 10 of {}. Open Your games to see all.",
+                                            quick.len()
+                                        ))
+                                        .size(11.0)
+                                        .color(MUTED),
+                                    );
+                                }
                             }
-                        }
-                        ui.add_space(10.0);
-                        ui.label(
-                            RichText::new("Sources: Steam. Game art is read from the local Steam cache.")
-                                .size(10.0)
-                                .color(MUTED),
-                        );
+                        });
                     });
             });
+
+        if mode != self.mode {
+            self.mode = mode;
+            self.settings.mode = match mode {
+                IdleMode::Cards => "cards".to_string(),
+                IdleMode::Playtime => "playtime".to_string(),
+            };
+            settings_changed = true;
+        }
+        for (app_id, selected) in toggles {
+            if let Some(entry) = self
+                .games
+                .iter_mut()
+                .find(|entry| entry.game.app_id == app_id)
+            {
+                entry.selected = selected;
+                if selected {
+                    self.preview = Some(app_id);
+                }
+            }
+        }
+        if select_all_drops {
+            for entry in &mut self.games {
+                if entry.game.remaining_drops.is_some_and(|left| left > 0)
+                    && !self.settings.blacklist.contains(&entry.game.app_id)
+                {
+                    entry.selected = true;
+                }
+            }
+            self.status = "Selected every game with card drops left.".to_string();
+        }
+        if clear_selection {
+            for entry in &mut self.games {
+                entry.selected = false;
+            }
+            self.status = "Selection cleared.".to_string();
+        }
+        if let Some(app_id) = preview_clicked {
+            self.preview = Some(app_id);
+            self.page = Page::Games;
+        }
         if settings_changed {
             self.save_settings();
         }
@@ -926,27 +1312,34 @@ impl App {
         if stop {
             self.stop_idle();
         }
+        if go_settings {
+            self.page = Page::Settings;
+        }
+        if go_games {
+            self.page = Page::Games;
+        }
     }
 
-    fn draw_central(&mut self, ctx: &egui::Context) {
-        if self.session.is_none() {
-            self.draw_login(ctx);
-            return;
-        }
+    fn draw_games(&mut self, ctx: &egui::Context) {
         self.ensure_visible_art(ctx);
+        let selected_count = self.games.iter().filter(|entry| entry.selected).count();
+        let idle_running = self.idle_running;
+        let loading = self.loading;
         let mut filter_clicked: Option<Filter> = None;
         let mut preview_clicked: Option<u32> = None;
         let mut selection_changed: Option<(u32, bool)> = None;
         let mut whitelist_clicked: Option<u32> = None;
         let mut blacklist_clicked: Option<u32> = None;
+        let mut refresh_clicked = false;
+        let mut start = false;
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
                     .fill(BG)
-                    .inner_margin(egui::Margin::symmetric(18.0, 14.0)),
+                    .inner_margin(egui::Margin::symmetric(22.0, 12.0)),
             )
             .show(ctx, |ui| {
-                if self.loading {
+                if loading {
                     ui.add_space(80.0);
                     ui.vertical_centered(|ui| {
                         ui.spinner();
@@ -980,7 +1373,7 @@ impl App {
                             )
                             .clicked()
                         {
-                            self.refresh(ctx);
+                            refresh_clicked = true;
                         }
                     });
                     return;
@@ -993,9 +1386,9 @@ impl App {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.search)
                             .hint_text("Search games...")
-                            .desired_width(240.0),
+                            .desired_width(220.0),
                     );
-                    ui.add_space(8.0);
+                    ui.add_space(6.0);
                     for (filter, label) in [
                         (Filter::All, "All"),
                         (Filter::WithDrops, "Has drops"),
@@ -1021,8 +1414,23 @@ impl App {
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
+                            .add_enabled(
+                                selected_count > 0 && !idle_running,
+                                egui::Button::new(
+                                    RichText::new("Start idling")
+                                        .strong()
+                                        .color(Color32::from_rgb(8, 20, 20)),
+                                )
+                                .fill(ACCENT)
+                                .rounding(Rounding::same(8.0)),
+                            )
+                            .clicked()
+                        {
+                            start = true;
+                        }
+                        if ui
                             .add(
-                                egui::Button::new(RichText::new("Clear selection").color(MUTED))
+                                egui::Button::new(RichText::new("Clear").color(MUTED))
                                     .fill(Color32::TRANSPARENT),
                             )
                             .clicked()
@@ -1031,6 +1439,11 @@ impl App {
                                 entry.selected = false;
                             }
                         }
+                        ui.label(
+                            RichText::new(format!("{selected_count} selected"))
+                                .size(12.0)
+                                .color(MUTED),
+                        );
                     });
                 });
                 if let Some(filter) = filter_clicked {
@@ -1057,7 +1470,7 @@ impl App {
                                     .stroke(if is_preview {
                                         Stroke::new(1.5_f32, ACCENT)
                                     } else {
-                                        Stroke::new(1.0_f32, Color32::from_rgb(38, 49, 74))
+                                        Stroke::new(1.0_f32, BORDER)
                                     });
                                 frame.show(ui, |ui| {
                                     ui.set_width(156.0);
@@ -1092,7 +1505,6 @@ impl App {
                                         rounding,
                                         Stroke::new(1.0_f32, Color32::from_black_alpha(80)),
                                     );
-                                    // Card drop badge.
                                     let badge_text = match entry.game.remaining_drops {
                                         Some(0) => "0 drops".to_string(),
                                         Some(left) => format!("{left} drops left"),
@@ -1203,6 +1615,12 @@ impl App {
         if let Some(app_id) = blacklist_clicked {
             self.toggle_blacklist(app_id);
         }
+        if refresh_clicked {
+            self.refresh(ctx);
+        }
+        if start {
+            self.start_idle();
+        }
     }
 
     fn draw_hero(
@@ -1232,7 +1650,6 @@ impl App {
             let tint = placeholder_color(game.app_id);
             painter.rect_filled(rect, Rounding::same(16.0), tint);
         }
-        // Dark gradient at the bottom for readable text.
         let mut y = rect.top();
         let steps = 24;
         let step_height = height / steps as f32;
@@ -1272,7 +1689,6 @@ impl App {
             FontId::proportional(13.0),
             MUTED,
         );
-        // Draw action buttons on the hero's lower left corner.
         let button_area = Rect::from_min_size(
             egui::pos2(left, rect.bottom() - 44.0),
             Vec2::new(540.0, 30.0),
@@ -1527,152 +1943,203 @@ impl App {
         }
     }
 
-    fn draw_settings(&mut self, ctx: &egui::Context) {
-        if !self.show_settings {
-            return;
-        }
+    fn draw_settings_page(&mut self, ctx: &egui::Context) {
         let mut save_key = false;
         let mut clear_key = false;
         let mut sign_out = false;
-        let mut open = self.show_settings;
-        egui::Window::new("Settings")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(480.0)
+        let mut refresh = false;
+        egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
-                    .fill(PANEL)
-                    .rounding(Rounding::same(14.0))
-                    .inner_margin(egui::Margin::same(18.0)),
+                    .fill(BG)
+                    .inner_margin(egui::Margin::symmetric(22.0, 12.0)),
             )
             .show(ctx, |ui| {
-                section_label(ui, "STEAM WEB API KEY (OPTIONAL)");
-                ui.label(
-                    RichText::new(
-                        "A free key from steamcommunity.com/dev/apikey lets Steamhurst read remaining card drops and playtime. It is saved in the OS keyring, never in a file.",
-                    )
-                    .size(12.0)
-                    .color(MUTED),
-                );
-                ui.add_space(6.0);
-                let status_text = match drops::api_key_status() {
-                    drops::ApiKeyStatus::Environment => {
-                        format!("Key found in {}.", drops::API_KEY_ENV)
-                    }
-                    drops::ApiKeyStatus::Keyring => "Key saved in the OS keyring.".to_string(),
-                    drops::ApiKeyStatus::Missing => "No key set. Drop counts are unknown.".to_string(),
-                };
-                ui.label(
-                    RichText::new(status_text)
-                        .size(12.0)
-                        .color(if self.api_key_present { ACCENT } else { WARN }),
-                );
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.api_key_input)
-                            .password(true)
-                            .hint_text("Paste Steam Web API key")
-                            .desired_width(280.0),
-                    );
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("Save & refresh").color(Color32::from_rgb(8, 20, 20)))
-                                .fill(ACCENT)
-                                .rounding(Rounding::same(8.0)),
-                        )
-                        .clicked()
-                    {
-                        save_key = true;
-                    }
-                    if ui
-                        .add(egui::Button::new(RichText::new("Remove").color(TEXT)).fill(CARD))
-                        .clicked()
-                    {
-                        clear_key = true;
-                    }
-                });
-                if !self.api_key_notice.is_empty() {
-                    ui.label(RichText::new(&self.api_key_notice).size(12.0).color(WARN));
-                }
-                ui.add_space(12.0);
-                section_label(ui, "WHITELIST (ALWAYS KEEP EXCEPT BLACKLIST)");
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut self.whitelist_text)
-                            .hint_text("App IDs, for example 440, 570")
-                            .desired_width(f32::INFINITY),
-                    )
-                    .changed()
-                {
-                    self.settings.whitelist = parse_ids(&self.whitelist_text);
-                    self.save_settings();
-                }
-                ui.add_space(8.0);
-                section_label(ui, "BLACKLIST (NEVER IDLE)");
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut self.blacklist_text)
-                            .hint_text("App IDs, for example 730")
-                            .desired_width(f32::INFINITY),
-                    )
-                    .changed()
-                {
-                    self.settings.blacklist = parse_ids(&self.blacklist_text);
-                    self.save_settings();
-                }
-                ui.add_space(12.0);
-                section_label(ui, "STEAM ARTWORK");
-                if self.art_store.roots().is_empty() {
-                    ui.label(
-                        RichText::new(
-                            "No Steam folder found. Set STEAMHURST_STEAM_DIR to your Steam folder to import wallpapers from its library cache.",
-                        )
-                        .size(12.0)
-                        .color(WARN),
-                    );
-                } else {
-                    for root in self.art_store.roots().iter().take(4) {
-                        ui.label(RichText::new(root.display().to_string()).size(11.0).color(MUTED));
-                    }
-                }
-                ui.add_space(12.0);
-                section_label(ui, "ACCOUNT");
-                if let Some(session) = &self.session {
-                    ui.label(
-                        RichText::new(format!(
-                            "Signed in as {} ({}).",
-                            session.account_name, session.steam_id
-                        ))
-                        .size(12.0)
-                        .color(TEXT),
-                    );
-                }
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new("Sign out").color(TEXT))
-                            .fill(Color32::from_rgb(90, 42, 42))
-                            .rounding(Rounding::same(8.0)),
-                    )
-                    .clicked()
-                {
-                    sign_out = true;
-                }
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new(format!(
-                        "Provider boundary: {}. New services can add a provider without changing the UI.",
-                        self.registry
-                            .all()
-                            .map(|provider| provider.display_name())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ))
-                    .size(11.0)
-                    .color(MUTED),
-                );
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false; 2])
+                    .show(ui, |ui| {
+                        ui.vertical(|ui| {
+                            ui.set_max_width(780.0);
+
+                            card(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                section_label(ui, "STEAM ACCOUNT");
+                                ui.add_space(4.0);
+                                if let Some(session) = &self.session {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "Signed in as {} ({})",
+                                            session.account_name, session.steam_id
+                                        ))
+                                        .size(14.0)
+                                        .color(TEXT),
+                                    );
+                                }
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(RichText::new("Refresh library").color(TEXT))
+                                                .fill(CARD_HOVER)
+                                                .rounding(Rounding::same(8.0)),
+                                        )
+                                        .clicked()
+                                    {
+                                        refresh = true;
+                                    }
+                                    if ui
+                                        .add(
+                                            egui::Button::new(RichText::new("Sign out").color(TEXT))
+                                                .fill(Color32::from_rgb(90, 42, 42))
+                                                .rounding(Rounding::same(8.0)),
+                                        )
+                                        .on_hover_text("Remove the saved Steam login from this computer")
+                                        .clicked()
+                                    {
+                                        sign_out = true;
+                                    }
+                                });
+                            });
+                            ui.add_space(12.0);
+
+                            card(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                section_label(ui, "STEAM WEB API KEY (OPTIONAL)");
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new(
+                                        "A free key from steamcommunity.com/dev/apikey lets Steamhurst read remaining card drops and playtime. It is saved in the OS keyring, never in a file.",
+                                    )
+                                    .size(12.0)
+                                    .color(MUTED),
+                                );
+                                ui.add_space(6.0);
+                                let status_text = match drops::api_key_status() {
+                                    drops::ApiKeyStatus::Environment => {
+                                        format!("Key found in {}.", drops::API_KEY_ENV)
+                                    }
+                                    drops::ApiKeyStatus::Keyring => {
+                                        "Key saved in the OS keyring.".to_string()
+                                    }
+                                    drops::ApiKeyStatus::Missing => {
+                                        "No key set. Drop counts are unknown.".to_string()
+                                    }
+                                };
+                                ui.label(
+                                    RichText::new(status_text)
+                                        .size(12.0)
+                                        .color(if self.api_key_present { ACCENT } else { WARN }),
+                                );
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.api_key_input)
+                                            .password(true)
+                                            .hint_text("Paste Steam Web API key")
+                                            .desired_width(300.0),
+                                    );
+                                    if ui
+                                        .add(
+                                            egui::Button::new(RichText::new("Save & refresh").color(Color32::from_rgb(8, 20, 20)))
+                                                .fill(ACCENT)
+                                                .rounding(Rounding::same(8.0)),
+                                        )
+                                        .clicked()
+                                    {
+                                        save_key = true;
+                                    }
+                                    if ui
+                                        .add(egui::Button::new(RichText::new("Remove").color(TEXT)).fill(CARD_HOVER))
+                                        .clicked()
+                                    {
+                                        clear_key = true;
+                                    }
+                                });
+                                if !self.api_key_notice.is_empty() {
+                                    ui.add_space(4.0);
+                                    ui.label(RichText::new(&self.api_key_notice).size(12.0).color(WARN));
+                                }
+                            });
+                            ui.add_space(12.0);
+
+                            card(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                section_label(ui, "SAFETY LISTS");
+                                ui.add_space(4.0);
+                                ui.label(RichText::new("Whitelist (always keep, unless blacklisted)").size(12.0).color(MUTED));
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut self.whitelist_text)
+                                            .hint_text("App IDs, for example 440, 570")
+                                            .desired_width(f32::INFINITY),
+                                    )
+                                    .changed()
+                                {
+                                    self.settings.whitelist = parse_ids(&self.whitelist_text);
+                                    self.save_settings();
+                                }
+                                ui.add_space(8.0);
+                                ui.label(RichText::new("Blacklist (never idle)").size(12.0).color(MUTED));
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut self.blacklist_text)
+                                            .hint_text("App IDs, for example 730")
+                                            .desired_width(f32::INFINITY),
+                                    )
+                                    .changed()
+                                {
+                                    self.settings.blacklist = parse_ids(&self.blacklist_text);
+                                    self.save_settings();
+                                }
+                            });
+                            ui.add_space(12.0);
+
+                            card(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                section_label(ui, "STEAM ARTWORK");
+                                ui.add_space(4.0);
+                                if self.art_store.roots().is_empty() {
+                                    ui.label(
+                                        RichText::new(
+                                            "No Steam folder found. Set STEAMHURST_STEAM_DIR to your Steam folder to import wallpapers from its library cache.",
+                                        )
+                                        .size(12.0)
+                                        .color(WARN),
+                                    );
+                                } else {
+                                    for root in self.art_store.roots().iter().take(4) {
+                                        ui.label(RichText::new(root.display().to_string()).size(11.0).color(MUTED));
+                                    }
+                                }
+                            });
+                            ui.add_space(12.0);
+
+                            card(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                section_label(ui, "ABOUT");
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new(format!("Steamhurst {}", env!("CARGO_PKG_VERSION")))
+                                        .size(13.0)
+                                        .strong()
+                                        .color(TEXT),
+                                );
+                                ui.label(
+                                    RichText::new(format!("Data folder: {}", self.data_dir.display()))
+                                        .size(11.0)
+                                        .color(MUTED),
+                                );
+                                ui.label(
+                                    RichText::new(
+                                        "Steamhurst is an independent project. It is not made by Valve. Automated idling can conflict with Steam's rules. Use it only with your own account.",
+                                    )
+                                    .size(11.0)
+                                    .color(MUTED),
+                                );
+                            });
+                        });
+                    });
             });
-        self.show_settings = open;
         if save_key {
             let key = self.api_key_input.trim().to_string();
             match drops::save_api_key(&key) {
@@ -1698,6 +2165,9 @@ impl App {
                 Err(error) => self.api_key_notice = error.to_string(),
             }
         }
+        if refresh {
+            self.refresh(ctx);
+        }
         if sign_out {
             match VaultStore::new(self.data_dir.clone()).clear() {
                 Ok(()) => {
@@ -1708,10 +2178,10 @@ impl App {
                     self.needs_passphrase = false;
                     self.pending_session = None;
                     self.cancel_login();
+                    self.page = Page::Home;
                     self.login_notice =
                         "Signed out. Sign in below with the Steam mobile app.".to_string();
                     self.status = "Signed out.".to_string();
-                    self.show_settings = false;
                 }
                 Err(error) => self.status = format!("Could not sign out: {error}"),
             }
@@ -1732,10 +2202,18 @@ impl eframe::App for App {
             }
         }
         self.poll_idle(ctx);
-        self.draw_top(ctx);
-        self.draw_sidebar(ctx);
-        self.draw_central(ctx);
-        self.draw_settings(ctx);
+        if self.session.is_none() {
+            self.draw_login(ctx);
+            return;
+        }
+        self.draw_nav(ctx);
+        self.draw_header(ctx);
+        self.draw_status_bar(ctx);
+        match self.page {
+            Page::Home => self.draw_home(ctx),
+            Page::Games => self.draw_games(ctx),
+            Page::Settings => self.draw_settings_page(ctx),
+        }
     }
 }
 
@@ -1836,6 +2314,78 @@ fn apply_theme(ctx: &egui::Context) {
     style.spacing.button_padding = Vec2::new(10.0, 6.0);
     style.spacing.interact_size.y = 26.0;
     ctx.set_style(style);
+}
+
+fn card(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::none()
+        .fill(PANEL)
+        .rounding(Rounding::same(14.0))
+        .stroke(Stroke::new(1.0_f32, BORDER))
+        .inner_margin(egui::Margin::same(16.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add_contents(ui);
+        });
+}
+
+fn stat_card(ui: &mut egui::Ui, value: &str, label: &str, color: Color32) {
+    egui::Frame::none()
+        .fill(CARD)
+        .rounding(Rounding::same(12.0))
+        .inner_margin(egui::Margin::symmetric(16.0, 12.0))
+        .show(ui, |ui| {
+            ui.set_min_width(168.0);
+            ui.label(RichText::new(value).size(26.0).strong().color(color));
+            ui.label(RichText::new(label).size(12.0).color(MUTED));
+        });
+}
+
+fn choice_card(ui: &mut egui::Ui, width: f32, selected: bool, title: &str, detail: &str) -> bool {
+    let fill = if selected { ACCENT_DARK } else { CARD };
+    let stroke = if selected {
+        Stroke::new(1.5_f32, ACCENT)
+    } else {
+        Stroke::new(1.0_f32, BORDER)
+    };
+    let inner = egui::Frame::none()
+        .fill(fill)
+        .rounding(Rounding::same(12.0))
+        .stroke(stroke)
+        .inner_margin(egui::Margin::same(14.0))
+        .show(ui, |ui| {
+            ui.set_width(width);
+            ui.set_min_height(78.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new(title).size(15.0).strong().color(if selected {
+                    ACCENT
+                } else {
+                    TEXT
+                }));
+                ui.add_space(4.0);
+                ui.label(RichText::new(detail).size(12.0).color(MUTED));
+            });
+        });
+    let click = ui.interact(
+        inner.response.rect,
+        ui.id().with(title),
+        egui::Sense::click(),
+    );
+    if click.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    click.clicked()
+}
+
+fn row_status(ui: &mut egui::Ui, done: bool, text: &str) {
+    ui.horizontal(|ui| {
+        let (label, color) = if done {
+            ("OK", ACCENT)
+        } else {
+            ("To do", WARN)
+        };
+        pill(ui, label, color);
+        ui.label(RichText::new(text).size(13.0).color(TEXT));
+    });
 }
 
 fn section_label(ui: &mut egui::Ui, text: &str) {

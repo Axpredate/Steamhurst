@@ -7,9 +7,10 @@ of a wider platform or ecosystem.
 
 **Status:** P2, P3, P4 packaging and the P6 desktop UI with safety fail-safes are implemented.
 Commands: `login`, `status`, `library`, `logout`, `idle`, `achievements`, `drops`, `artwork`,
-`api-key`, `gui` (alias `ui`), `completions` and `doctor`. Release v0.1.2 adds the Windows
-installer, sign-in inside the desktop window and the double-click fix for Windows. Live
-account checks for idling, achievements and card drop counts are still pending.
+`api-key`, `gui` (alias `ui`), `completions` and `doctor`. Release v0.2.0 adds a simpler
+three-page desktop window (Home, Your games, Settings), a per-user Windows installer that
+opens the app after install, and sign-in inside the window. Live account checks for idling,
+achievements and card drop counts are still pending.
 See [ROADMAP.md](ROADMAP.md).
 
 > Steamhurst is not made, endorsed or supported by Valve. Automated Steam idling can conflict
@@ -122,19 +123,22 @@ is missing, drop counts are shown as unknown and the playtime refund guard canno
 
 ### Desktop app
 
-`steamhurst gui` opens a desktop window built with egui (pure Rust, no webview):
+`steamhurst gui` opens a desktop window built with egui (pure Rust, no webview). The window
+has three pages in a left sidebar:
 
-- Game cards with cover art, remaining drops, playtime and refund-risk marks; filters for
-  drops, warnings, whitelist and selection; search by name or app ID.
-- A hero wallpaper and header facts for the previewed game, read from the local Steam library
-  cache. Extracted files are copied to `artwork` in the data folder.
-- Farm plan panel: cards or playtime mode, minutes per game, optional total duration,
-  fail-safe toggles, Start/Stop and live session state from `idle_state.json`.
-- Settings window: Steam Web API key (saved in the OS keyring), whitelist and blacklist app IDs,
-  the detected Steam folders, and Sign out.
+- **Home**: one-click Start/Stop with a live idling card (current games, time, drops), a
+  getting-started checklist, quick stats, two big mode cards (Farm trading cards or Boost
+  playtime), minutes per game, stop-after limit, safety rules and a top-10 list of games with
+  card drops for quick ticking.
+- **Your games**: cover artwork grid with search and filters (all, has drops, warnings,
+  whitelisted, selected), a hero wallpaper and facts for the previewed game, whitelist and
+  blacklist buttons, and a Start idling button in the filter row.
+- **Settings**: Steam account and Sign out, Steam Web API key (saved in the OS keyring),
+  whitelist and blacklist app IDs, detected Steam folders, and an About card.
 - Sign-in inside the window: press **Show QR code**, scan it with the Steam mobile app
   (Steam Guard > Sign in with QR code), and approve the sign-in. The token is saved in the OS
   keyring. When the keyring is missing, the window asks for a vault passphrase instead.
+- A bottom status bar shows the latest message, and a Refresh button sits in the top bar.
 - An existing session from the OS keyring or the encrypted vault loads at start and the
   library refreshes on its own.
 
@@ -202,14 +206,18 @@ chmod +x steamhurst-linux-arm64/steamhurst
 Windows steps:
 
 - For the installer, run `steamhurst-windows-x64-setup.exe`. It installs Steamhurst to
-  `C:\Program Files\Steamhurst`, adds Start Menu and Desktop shortcuts, and adds an uninstall
-  entry in Settings > Apps.
+  `%LOCALAPPDATA%\Programs\Steamhurst` for the current user only (no administrator prompt), adds
+  Start Menu and Desktop shortcuts, adds an uninstall entry in Settings > Apps, and opens the
+  app when install finishes.
+- To find the app later: use the **Steamhurst** shortcut on the Desktop, or open the Start
+  Menu and type `Steamhurst`.
 - For the zip, unzip `steamhurst-windows-x64.zip` and double-click `steamhurst.exe` to open the
   desktop app.
 - Sign in inside the window: press **Show QR code**, then scan it with the Steam mobile app.
   Add the optional Steam Web API key in **Settings**.
-- For commands, open Command Prompt or PowerShell in the `C:\Program Files\Steamhurst`
-  folder and run `.\steamhurst.exe doctor --json`, `.\steamhurst.exe login`, and so on.
+- For commands, open Command Prompt or PowerShell in the
+  `%LOCALAPPDATA%\Programs\Steamhurst` folder and run `.\steamhurst.exe doctor --json`,
+  `.\steamhurst.exe login`, and so on.
 
 ARM64 AppImage steps (needs a Linux desktop with X11 for the window):
 

@@ -2,6 +2,19 @@
 
 All notable changes to Steamhurst are recorded here.
 
+## [0.2.0] - 2026-12-22
+
+### Added - simpler desktop UI and a no-admin Windows installer
+
+- New desktop layout with a left sidebar and three pages:
+  Home (one-click Start/Stop, live idling card, getting-started checklist, quick stats, two
+  big mode cards, top-10 games with card drops, safety rules), Your games (cover grid, search,
+  filters, hero preview, whitelist and blacklist, Start idling) and Settings (account and
+  Sign out, Steam Web API key, lists, Steam folders and About). Status bar at the bottom.
+- Windows installer is now per-user: installs to `%LOCALAPPDATA%\Programs\Steamhurst` without
+  an administrator prompt, adds Start Menu and Desktop shortcuts, registers an uninstall entry
+  under the current user, and opens Steamhurst when install finishes.
+
 ## [0.1.2] - 2026-12-22
 
 ### Added - Windows installer and sign-in inside the desktop window
