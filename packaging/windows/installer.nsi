@@ -1,5 +1,6 @@
 ; Windows installer for Steamhurst (built with NSIS on Linux in the release workflow).
 ; Usage: makensis -DVERSION=0.1.2 packaging/windows/installer.nsi (from the repo root).
+; NSIS resolves relative paths from this script folder, so dist is ../../dist.
 
 Unicode True
 !ifndef VERSION
@@ -8,7 +9,7 @@ Unicode True
 
 Name "Steamhurst ${VERSION}"
 Caption "Install Steamhurst ${VERSION}"
-OutFile "dist/steamhurst-windows-x64-setup.exe"
+OutFile "../../dist/steamhurst-windows-x64-setup.exe"
 InstallDir "$PROGRAMFILES64\Steamhurst"
 InstallDirRegKey HKLM "Software\Steamhurst" "Install_Dir"
 RequestExecutionLevel admin
@@ -25,10 +26,10 @@ UninstPage instfiles
 Section "Steamhurst (required)" SecMain
   SectionIn RO
   SetOutPath "$INSTDIR"
-  File "dist/steamhurst-windows-x64/steamhurst.exe"
-  File "dist/steamhurst-windows-x64/README.md"
-  File "dist/steamhurst-windows-x64/LICENSE"
-  File "dist/steamhurst-windows-x64/SECURITY.md"
+  File "../../dist/steamhurst-windows-x64/steamhurst.exe"
+  File "../../dist/steamhurst-windows-x64/README.md"
+  File "../../dist/steamhurst-windows-x64/LICENSE"
+  File "../../dist/steamhurst-windows-x64/SECURITY.md"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   WriteRegStr HKLM "Software\Steamhurst" "Install_Dir" "$INSTDIR"

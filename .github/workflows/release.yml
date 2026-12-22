@@ -78,7 +78,7 @@ jobs:
           cp README.md LICENSE SECURITY.md "$dir/"
           (cd dist && zip -qr steamhurst-windows-x64.zip steamhurst-windows-x64)
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          makensis /NOCD -DVERSION="$version" packaging/windows/installer.nsi
+          makensis -DVERSION="$version" packaging/windows/installer.nsi
           rm -rf "$dir"
           appdir="dist/Steamhurst.AppDir"
           rm -rf "$appdir"
