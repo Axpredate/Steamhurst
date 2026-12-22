@@ -59,18 +59,20 @@ impl<'a> VdfParser<'a> {
 
     fn read_quoted(&mut self) -> String {
         let mut value = String::new();
-        while let Some(ch) = self.chars.next() {
+        let mut escape = false;
+        for ch in self.chars.by_ref() {
+            if escape {
+                match ch {
+                    'n' => value.push('\n'),
+                    't' => value.push('\t'),
+                    other => value.push(other),
+                }
+                escape = false;
+                continue;
+            }
             match ch {
                 '"' => break,
-                '\\' => {
-                    if let Some(next) = self.chars.next() {
-                        match next {
-                            'n' => value.push('\n'),
-                            't' => value.push('\t'),
-                            other => value.push(other),
-                        }
-                    }
-                }
+                '\\' => escape = true,
                 other => value.push(other),
             }
         }
@@ -92,9 +94,7 @@ impl<'a> VdfParser<'a> {
                 }
                 '"' => {
                     let key = self.read_quoted();
-                    let Some(next) = self.next_non_space() else {
-                        return None;
-                    };
+                    let next = self.next_non_space()?;
                     match next {
                         '"' => {
                             let value = self.read_quoted();
@@ -213,12 +213,12 @@ pub fn parse_connect_cache(text: &str) -> Vec<(String, String)> {
 /// Decodes a hex string. Returns `None` on an odd length or a bad digit.
 pub fn decode_hex(text: &str) -> Option<Vec<u8>> {
     let trimmed = text.trim();
-    if trimmed.len() % 2 != 0 {
+    if !trimmed.len().is_multiple_of(2) {
         return None;
     }
     let bytes = trimmed.as_bytes();
     let mut out = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         let high = hex_digit(pair[0])?;
         let low = hex_digit(pair[1])?;
         out.push((high << 4) | low);
