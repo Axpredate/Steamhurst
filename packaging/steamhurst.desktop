@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Steamhurst
+Comment=Steam library idler for PCs and Linux ARM64 devices
+Exec=steamhurst
+Icon=steamhurst
+Terminal=false
+Categories=Game;Utility;

@@ -4,6 +4,13 @@ All notable changes to Steamhurst are recorded here.
 
 ## [Unreleased]
 
+### Added - v0.1.1 ARM64 AppImage
+
+- `steamhurst-linux-arm64.AppImage` in the release workflow, built with appimagetool and the
+  type2 ARM64 runtime. It starts the desktop app with no arguments, or the CLI with arguments.
+  Added desktop entry, AppRun and icon under `packaging/`. Smoke test unpacks the AppImage and
+  runs `doctor --json` under QEMU. Published release v0.1.0 is in the repository history.
+
 ### Added - P6 card drop counts, safety fail-safes and desktop UI
 
 - Remaining card drops per game through the Steam Web API (`GetBadges`, `cards_remaining`) and
@@ -29,7 +36,7 @@ All notable changes to Steamhurst are recorded here.
 
 - `.github/workflows/release.yml` for `v*` tags: Linux x64, Linux ARM64 and Windows x64
   packages, `SHA256SUMS`, `doctor --json` smoke tests for Linux x64 and Linux ARM64 (QEMU), and
-  a GitHub release. Windows x64 smoke tests run in CI. First tagged release is pending.
+  a GitHub release. Windows x64 smoke tests run in CI. Release v0.1.0 is published.
 - `steamhurst completions <bash|elvish|fish|powershell|zsh>`.
 - README install steps, checksum checks and Linux ARM64 portable notes.
 
@@ -74,5 +81,5 @@ All notable changes to Steamhurst are recorded here.
 - Unit, CLI subprocess tests and CI for Windows/Linux plus a Linux ARM64 build job.
 - Documentation, MIT licence, security policy and contribution notes.
 
-P2 and P3 are implemented; live account checks are pending. P4 releases are planned. The
+P2 and P3 are implemented; live account checks are pending. Release v0.1.0 is published. The
 optional Android APK wrapper plan was dropped.

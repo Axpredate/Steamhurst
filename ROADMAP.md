@@ -2,8 +2,7 @@
 
 **Status:** P0, P1, P2, P3, P4 packaging and P6 (drop counts, fail-safes, desktop UI) are
 implemented. P1, P2, P3, card drop counts and the UI need manual checks on a real account and
-screen. The first tagged P4 release is pending. The repository stays private until the owner
-marks the project complete.
+screen. Release v0.1.0 is published. The repository is public.
 
 | Phase | Goal | Status |
 |---|---|---|
@@ -11,7 +10,7 @@ marks the project complete.
 | P1 | Steam account login, token vault and library list | Implemented; live account test pending |
 | P2 | Card farming and playtime idling | Implemented; live account test pending |
 | P3 | Achievements with explicit approval | Implemented; live account test pending |
-| P4 | Cross-platform releases for PC and Linux ARM64 | Implemented; first tagged release pending |
+| P4 | Cross-platform releases for PC and Linux ARM64 | Implemented; v0.1.0 published |
 | P6 | Drop counts, fail-safes, desktop UI and Steam artwork | Implemented; live and visual check pending |
 
 The optional Android APK wrapper (old P5) was dropped. Steamhurst targets desktop and portable
@@ -91,7 +90,7 @@ Steamhurst.
 
 ## P4 - Releases and portable packaging
 
-**Status:** Implemented; manual release build passed; first tagged release pending.
+**Status:** Implemented; release v0.1.0 published.
 
 - `.github/workflows/release.yml` runs on tags `v*` and manual dispatch. It builds on Ubuntu
   22.04 for an older glibc baseline: Linux x64, Linux ARM64 (GNU cross linker) and Windows x64
@@ -107,8 +106,9 @@ Steamhurst.
 
 **Completion criteria:** all three binaries run `doctor` and pass a smoke test; checksums are
 published with each release. Manual run `50679336122` built and verified all three archives
-and their checksums. Linux x64 and ARM64 smoke tests passed. CI covers Windows x64. The first
-tag must confirm the publish job; the packaged Windows MinGW binary needs one manual run.
+and their checksums. Linux x64 and ARM64 smoke tests passed. CI covers Windows x64. Release run
+`50873452810` published tag `v0.1.0` with all packages and `SHA256SUMS`; the ARM64 AppImage
+is added in v0.1.1. The packaged Windows MinGW binary still needs one manual run.
 
 ## P6 - Card drop counts, fail-safes, desktop UI and Steam artwork
 

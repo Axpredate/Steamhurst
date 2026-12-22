@@ -1,15 +1,15 @@
 # Steamhurst
 
 A small cross-platform Steam library idler for PCs and Linux ARM64 devices, including
-emulators. Steamhurst is written in Rust and runs as one command-line program on Windows x64,
-Linux x64 and Linux ARM64. It is a standalone project and is not part of a wider platform or
-ecosystem.
+emulators. Steamhurst is written in Rust and gives one command-line program and a desktop
+window on Windows x64, Linux x64 and Linux ARM64. It is a standalone project and is not part
+of a wider platform or ecosystem.
 
 **Status:** P2, P3, P4 packaging and the P6 desktop UI with safety fail-safes are implemented.
 Commands: `login`, `status`, `library`, `logout`, `idle`, `achievements`, `drops`, `artwork`,
-`api-key`, `gui` (alias `ui`), `completions` and `doctor`. Live account checks for idling,
-achievements, card drop counts and the first tagged release are still pending. The repository
-stays private until the owner marks the project complete. See [ROADMAP.md](ROADMAP.md).
+`api-key`, `gui` (alias `ui`), `completions` and `doctor`. Release v0.1.0 is published on
+GitHub. Live account checks for idling, achievements and card drop counts are still pending.
+See [ROADMAP.md](ROADMAP.md).
 
 > Steamhurst is not made, endorsed or supported by Valve. Automated Steam idling can conflict
 > with Steam's rules and may put an account at risk. Use it only with your own account and at
@@ -169,17 +169,21 @@ Steam one, and fill the same `Game` fields; selection and UI code do not need ch
 
 ## Releases and install
 
-The repository stays private until the owner marks the project complete. The release workflow
-runs on tags `v*` and builds three packages plus `SHA256SUMS`:
+Download packages from the [latest release](https://github.com/Axpredate/Steamhurst/releases/latest).
+The release workflow runs on tags `v*` and builds four packages plus `SHA256SUMS`:
 
 - `steamhurst-windows-x64.zip`
 - `steamhurst-linux-x64.tar.gz`
 - `steamhurst-linux-arm64.tar.gz`
+- `steamhurst-linux-arm64.AppImage`
 
-Each package has the binary, README, licence and security policy. The workflow smoke-tests
-`doctor --json` for Linux x64 and Linux ARM64 (with QEMU). The Windows x64 smoke test runs in
-CI on a Windows runner. A manual workflow run builds and tests the packages without
-publishing a release. The first tagged release is not published yet.
+Each archive and the AppImage have the program, README, licence and security policy. The
+AppImage opens the desktop app when started without arguments. With arguments it runs the
+command-line program, for example `./steamhurst-linux-arm64.AppImage doctor --json`.
+The workflow smoke-tests `doctor --json` for Linux x64 and Linux ARM64 (with QEMU), and unpacks
+the ARM64 AppImage and runs `doctor --json` inside it. The Windows x64 smoke test runs in CI on
+a Windows runner. A manual workflow run builds and tests the packages without publishing a
+release.
 
 Linux install steps for ARM64 devices, portable Linux runtimes and emulators:
 
@@ -189,6 +193,17 @@ tar -xzf steamhurst-linux-arm64.tar.gz
 chmod +x steamhurst-linux-arm64/steamhurst
 ./steamhurst-linux-arm64/steamhurst doctor --json
 ```
+
+ARM64 AppImage steps (needs a Linux desktop with X11 for the window):
+
+```sh
+chmod +x steamhurst-linux-arm64.AppImage
+./steamhurst-linux-arm64.AppImage doctor --json
+./steamhurst-linux-arm64.AppImage gui
+```
+
+Some app launchers can add an app from a GitHub release. Enter `Axpredate/Steamhurst` as the
+repository, and the launcher can install the ARM64 AppImage from the newest release.
 
 For a portable setup, point `STEAMHURST_DATA_DIR` and `STEAMHURST_CONFIG_DIR` at folders on
 the portable drive.

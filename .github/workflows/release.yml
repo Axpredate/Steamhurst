@@ -45,6 +45,15 @@ jobs:
           STEAMHURST_DATA_DIR="$tmp/data" STEAMHURST_CONFIG_DIR="$tmp/config" \
             qemu-aarch64-static -L /usr/aarch64-linux-gnu \
             ./target/aarch64-unknown-linux-gnu/release/steamhurst doctor --json
+      - name: Install AppImage tools
+        run: |
+          set -euo pipefail
+          mkdir -p tools
+          curl -fsSL -o tools/appimagetool-x86_64.AppImage \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          curl -fsSL -o tools/runtime-aarch64 \
+            https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-aarch64
+          chmod +x tools/appimagetool-x86_64.AppImage
       - name: Package release files
         run: |
           set -euo pipefail
@@ -69,8 +78,34 @@ jobs:
           cp README.md LICENSE SECURITY.md "$dir/"
           (cd dist && zip -qr steamhurst-windows-x64.zip steamhurst-windows-x64)
           rm -rf "$dir"
-          (cd dist && sha256sum *.tar.gz *.zip > SHA256SUMS)
+          appdir="dist/Steamhurst.AppDir"
+          rm -rf "$appdir"
+          mkdir -p "$appdir/usr/bin"
+          cp target/aarch64-unknown-linux-gnu/release/steamhurst "$appdir/usr/bin/steamhurst"
+          cp packaging/AppRun "$appdir/AppRun"
+          chmod +x "$appdir/AppRun"
+          cp packaging/steamhurst.desktop "$appdir/steamhurst.desktop"
+          cp packaging/steamhurst.svg "$appdir/steamhurst.svg"
+          ln -sf steamhurst.svg "$appdir/.DirIcon"
+          cp README.md LICENSE SECURITY.md "$appdir/"
+          ARCH=aarch64 APPIMAGE_EXTRACT_AND_RUN=1 SOURCE_DATE_EPOCH=0 LC_ALL=C TZ=UTC \
+            ./tools/appimagetool-x86_64.AppImage \
+            --runtime-file tools/runtime-aarch64 \
+            "$appdir" dist/steamhurst-linux-arm64.AppImage
+          rm -rf "$appdir"
+          (cd dist && sha256sum *.tar.gz *.zip *.AppImage > SHA256SUMS)
           cat dist/SHA256SUMS
+      - name: Smoke test ARM64 AppImage
+        run: |
+          set -euo pipefail
+          file dist/steamhurst-linux-arm64.AppImage | grep -q 'ARM aarch64'
+          tmp=$(mktemp -d)
+          (cd "$tmp" && qemu-aarch64-static -L /usr/aarch64-linux-gnu \
+            "$GITHUB_WORKSPACE/dist/steamhurst-linux-arm64.AppImage" --appimage-extract)
+          test -x "$tmp/squashfs-root/AppRun"
+          STEAMHURST_DATA_DIR="$tmp/data" STEAMHURST_CONFIG_DIR="$tmp/config" \
+            qemu-aarch64-static -L /usr/aarch64-linux-gnu \
+            "$tmp/squashfs-root/usr/bin/steamhurst" doctor --json
       - uses: actions/upload-artifact@v4
         with:
           name: steamhurst-release
