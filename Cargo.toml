@@ -35,6 +35,9 @@ thiserror = "2.0"
 tokio = { version = "1.48", features = ["rt-multi-thread", "macros", "time", "signal"] }
 zeroize = "1.9"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
+
 [profile.release]
 codegen-units = 1
 lto = "thin"

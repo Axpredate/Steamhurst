@@ -195,6 +195,16 @@ chmod +x steamhurst-linux-arm64/steamhurst
 ./steamhurst-linux-arm64/steamhurst doctor --json
 ```
 
+Windows steps:
+
+- Unzip `steamhurst-windows-x64.zip`.
+- Double-click `steamhurst.exe` to open the desktop app.
+- For commands, open Command Prompt or PowerShell in the unzipped folder and run
+  `.\steamhurst.exe doctor --json`, `.\steamhurst.exe login`, and so on.
+
+The desktop app uses the saved Steam login. Run `steamhurst login` once in a terminal before
+the first use of the window.
+
 ARM64 AppImage steps (needs a Linux desktop with X11 for the window):
 
 ```sh

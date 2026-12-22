@@ -911,14 +911,42 @@ async fn run(command: Commands) -> Result<ExitCode> {
     }
 }
 
+/// Returns true when double-clicked on Windows (the program owns its console alone).
+/// The console is then detached and the desktop app starts instead of printing help.
+#[cfg(all(windows, feature = "ui"))]
+fn start_gui_from_explorer() -> bool {
+    use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
+    let mut ids = [0u32; 4];
+    let count = unsafe { GetConsoleProcessList(ids.as_mut_ptr(), ids.len() as u32) };
+    if count != 1 {
+        return false;
+    }
+    unsafe {
+        FreeConsole();
+    }
+    true
+}
+
+#[cfg(not(all(windows, feature = "ui")))]
+fn start_gui_from_explorer() -> bool {
+    false
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
-    let Some(command) = cli.command else {
-        let mut command = Cli::command();
-        let _ = command.print_help();
-        println!("\nSteamhurst {VERSION}");
-        return ExitCode::SUCCESS;
+    let command = match cli.command {
+        Some(command) => command,
+        None => {
+            if start_gui_from_explorer() {
+                Commands::Gui
+            } else {
+                let mut command = Cli::command();
+                let _ = command.print_help();
+                println!("\nSteamhurst {VERSION}");
+                return ExitCode::SUCCESS;
+            }
+        }
     };
     match run(command).await {
         Ok(code) => code,
