@@ -86,7 +86,7 @@ fn print_qr(url: &str) {
 
 async fn wait_for_login(
     session: &mut LoginSession,
-    is_qr: bool,
+    mut on_remote: impl FnMut(),
 ) -> std::result::Result<PollResult, SteamhurstError> {
     let mut remote_seen = session.had_remote_interaction();
     loop {
@@ -95,11 +95,7 @@ async fn wait_for_login(
             Ok(None) => {
                 if session.had_remote_interaction() && !remote_seen {
                     remote_seen = true;
-                    if is_qr {
-                        println!("QR code scanned. Approve the sign-in in the Steam mobile app.");
-                    } else {
-                        println!("Sign-in approved. Finishing login...");
-                    }
+                    on_remote();
                 }
                 let seconds = session.poll_interval().clamp(2.0, 15.0);
                 tokio::time::sleep(Duration::from_secs_f32(seconds)).await;
@@ -131,16 +127,36 @@ fn finish_session(session: &LoginSession, result: PollResult) -> Result<Session>
     ))
 }
 
-/// Starts a QR login and waits for the Steam mobile app to approve it.
-pub async fn login_with_qr() -> Result<Session> {
+/// Progress steps of a QR sign-in, for callers that draw their own screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QrLoginStage {
+    /// The QR code link from Steam. Show it as a QR code or as a link.
+    QrCode(String),
+    /// The code was scanned. The user must approve in the Steam mobile app.
+    Scanned,
+}
+
+/// Starts a QR login and reports progress to `on_stage`.
+pub async fn login_with_qr_with(mut on_stage: impl FnMut(QrLoginStage)) -> Result<Session> {
     let mut session = auth_session()?;
     let start = session.start_with_qr().await.map_err(map_auth_error)?;
     let url = start.qr_challenge_url.ok_or_else(|| {
         SteamhurstError::Login("Steam did not return a QR login link.".to_string())
     })?;
-    print_qr(&url);
-    let result = wait_for_login(&mut session, true).await?;
+    on_stage(QrLoginStage::QrCode(url));
+    let result = wait_for_login(&mut session, || on_stage(QrLoginStage::Scanned)).await?;
     finish_session(&session, result)
+}
+
+/// Starts a QR login and waits for the Steam mobile app to approve it.
+pub async fn login_with_qr() -> Result<Session> {
+    login_with_qr_with(|stage| match stage {
+        QrLoginStage::QrCode(url) => print_qr(&url),
+        QrLoginStage::Scanned => {
+            println!("QR code scanned. Approve the sign-in in the Steam mobile app.");
+        }
+    })
+    .await
 }
 
 fn prompt_line(prompt: &str) -> Result<String> {
@@ -244,7 +260,10 @@ pub async fn login_with_password(account_name: Option<&str>) -> Result<Session> 
         }
     }
 
-    let result = wait_for_login(&mut session, false).await?;
+    let result = wait_for_login(&mut session, || {
+        println!("Sign-in approved. Finishing login...");
+    })
+    .await?;
     finish_session(&session, result)
 }
 
@@ -269,9 +288,7 @@ fn map_auth_error(error: SessionError) -> SteamhurstError {
 fn map_steam_error(error: steam_client::SteamError) -> SteamhurstError {
     use steam_client::SteamError;
     let message = match error {
-        SteamError::InvalidToken(_) => {
-            "Saved Steam token is not valid. Run `steamhurst login` again.".to_string()
-        }
+        SteamError::InvalidToken(_) => "Saved Steam token is not valid. Sign in again.".to_string(),
         SteamError::NotLoggedOn => "Steam connection is not logged in.".to_string(),
         SteamError::Timeout | SteamError::ResponseTimeout => {
             "Steam did not answer in time. Try again.".to_string()

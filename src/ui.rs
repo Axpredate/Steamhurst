@@ -59,6 +59,13 @@ enum UiMessage {
     Error(String),
 }
 
+enum LoginMessage {
+    QrCode(String),
+    Scanned,
+    Done(Session),
+    Failed(String),
+}
+
 struct GameEntry {
     game: Game,
     selected: bool,
@@ -97,6 +104,14 @@ struct App {
     login_notice: String,
     needs_passphrase: bool,
     passphrase: String,
+    qr_rx: Option<Receiver<LoginMessage>>,
+    qr_url: Option<String>,
+    qr_status: String,
+    pending_session: Option<Session>,
+    new_passphrase: String,
+    new_passphrase_repeat: String,
+    save_notice: String,
+    auto_refresh: bool,
     api_key_present: bool,
     api_key_input: String,
     api_key_notice: String,
@@ -144,6 +159,14 @@ impl App {
             login_notice: String::new(),
             needs_passphrase: false,
             passphrase: String::new(),
+            qr_rx: None,
+            qr_url: None,
+            qr_status: String::new(),
+            pending_session: None,
+            new_passphrase: String::new(),
+            new_passphrase_repeat: String::new(),
+            save_notice: String::new(),
+            auto_refresh: false,
             api_key_present: drops::api_key_status() != drops::ApiKeyStatus::Missing,
             api_key_input: String::new(),
             api_key_notice: String::new(),
@@ -166,6 +189,7 @@ impl App {
             cover_count: 0,
         };
         app.try_load_session();
+        app.auto_refresh = app.session.is_some();
         app
     }
 
@@ -182,8 +206,7 @@ impl App {
                 self.session = None;
                 self.needs_passphrase = false;
                 self.login_notice =
-                    "No saved Steam login. Run `steamhurst login` in a terminal, then refresh."
-                        .to_string();
+                    "No saved Steam login. Sign in below with the Steam mobile app.".to_string();
             }
             Some(Backend::Keyring) => match store.load_keyring() {
                 Ok(session) => {
@@ -217,6 +240,128 @@ impl App {
             Err(error) => {
                 self.login_notice = error.to_string();
             }
+        }
+    }
+
+    fn cancel_login(&mut self) {
+        self.qr_rx = None;
+        self.qr_url = None;
+        self.qr_status.clear();
+    }
+
+    fn begin_qr_login(&mut self, ctx: &egui::Context) {
+        self.cancel_login();
+        self.pending_session = None;
+        self.login_notice.clear();
+        self.save_notice.clear();
+        let (tx, rx) = mpsc::channel();
+        self.qr_rx = Some(rx);
+        self.qr_status = "Requesting a sign-in code from Steam...".to_string();
+        let ctx = ctx.clone();
+        let stage_tx = tx.clone();
+        let stage_ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(runtime) => runtime.block_on(steam::login_with_qr_with(|stage| {
+                    let message = match stage {
+                        steam::QrLoginStage::QrCode(url) => LoginMessage::QrCode(url),
+                        steam::QrLoginStage::Scanned => LoginMessage::Scanned,
+                    };
+                    let _ = stage_tx.send(message);
+                    stage_ctx.request_repaint();
+                })),
+                Err(error) => Err(SteamhurstError::Message(format!(
+                    "could not start network runtime: {error}"
+                ))),
+            };
+            let message = match result {
+                Ok(session) => LoginMessage::Done(session),
+                Err(error) => LoginMessage::Failed(error.to_string()),
+            };
+            let _ = tx.send(message);
+            ctx.request_repaint();
+        });
+    }
+
+    fn poll_login(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.qr_rx else {
+            return;
+        };
+        let message = match rx.try_recv() {
+            Ok(message) => message,
+            Err(_) => return,
+        };
+        match message {
+            LoginMessage::QrCode(url) => {
+                self.qr_url = Some(url);
+                self.qr_status = "Scan this QR code with the Steam mobile app.".to_string();
+            }
+            LoginMessage::Scanned => {
+                self.qr_status =
+                    "Code scanned. Approve the sign-in in the Steam mobile app.".to_string();
+            }
+            LoginMessage::Done(session) => {
+                self.qr_rx = None;
+                self.qr_url = None;
+                let store = VaultStore::new(self.data_dir.clone());
+                match store.save_keyring(&session) {
+                    Ok(true) => {
+                        self.session = Some(session);
+                        self.pending_session = None;
+                        self.login_notice.clear();
+                        self.qr_status.clear();
+                        self.status = "Signed in. Reading library and card drops...".to_string();
+                        self.refresh(ctx);
+                    }
+                    Ok(false) => {
+                        self.pending_session = Some(session);
+                        self.save_notice =
+                            "The OS keyring is not available. Set a vault passphrase to save this login on this computer."
+                                .to_string();
+                    }
+                    Err(error) => {
+                        self.qr_status =
+                            format!("Signed in, but could not save the login: {error}");
+                    }
+                }
+            }
+            LoginMessage::Failed(error) => {
+                self.qr_rx = None;
+                self.qr_url = None;
+                self.qr_status = error;
+            }
+        }
+    }
+
+    fn save_pending_session(&mut self, ctx: &egui::Context) {
+        let Some(session) = self.pending_session.clone() else {
+            return;
+        };
+        let pass = self.new_passphrase.clone();
+        if pass.chars().count() < 8 {
+            self.save_notice = "Passphrase must have at least 8 characters.".to_string();
+            return;
+        }
+        if pass != self.new_passphrase_repeat {
+            self.save_notice = "Passphrases do not match.".to_string();
+            return;
+        }
+        let store = VaultStore::new(self.data_dir.clone());
+        match store.save_encrypted(&session, &pass) {
+            Ok(()) => {
+                self.pending_session = None;
+                self.new_passphrase.clear();
+                self.new_passphrase_repeat.clear();
+                self.save_notice.clear();
+                self.login_notice.clear();
+                self.session = Some(session);
+                self.status = "Signed in. Reading library and card drops...".to_string();
+                self.refresh(ctx);
+            }
+            Err(error) => self.save_notice = error.to_string(),
         }
     }
 
@@ -1202,7 +1347,9 @@ impl App {
 
     fn draw_login(&mut self, ctx: &egui::Context) {
         let mut unlock = false;
-        let mut refresh = false;
+        let mut begin_qr = false;
+        let mut cancel = false;
+        let mut save_pending = false;
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
@@ -1211,7 +1358,7 @@ impl App {
             )
             .show(ctx, |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.add_space(90.0);
+                    ui.add_space(36.0);
                     ui.label(
                         RichText::new("Welcome to Steamhurst")
                             .size(34.0)
@@ -1224,14 +1371,43 @@ impl App {
                             .size(15.0)
                             .color(MUTED),
                     );
-                    ui.add_space(26.0);
+                    ui.add_space(18.0);
                     egui::Frame::none()
                         .fill(PANEL)
                         .rounding(Rounding::same(16.0))
-                        .inner_margin(egui::Margin::same(24.0))
+                        .inner_margin(egui::Margin::same(20.0))
                         .show(ui, |ui| {
-                            ui.set_max_width(520.0);
-                            if self.needs_passphrase {
+                            ui.set_max_width(500.0);
+                            if self.pending_session.is_some() {
+                                ui.label(RichText::new("Save your Steam login").size(18.0).strong().color(TEXT));
+                                ui.add_space(6.0);
+                                ui.label(RichText::new(&self.save_notice).size(12.0).color(WARN));
+                                ui.add_space(8.0);
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.new_passphrase)
+                                        .password(true)
+                                        .hint_text("New vault passphrase (at least 8 characters)")
+                                        .desired_width(320.0),
+                                );
+                                ui.add_space(6.0);
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.new_passphrase_repeat)
+                                        .password(true)
+                                        .hint_text("Repeat passphrase")
+                                        .desired_width(320.0),
+                                );
+                                ui.add_space(10.0);
+                                if ui
+                                    .add(
+                                        egui::Button::new(RichText::new("Save login").color(Color32::from_rgb(8, 20, 20)))
+                                            .fill(ACCENT)
+                                            .rounding(Rounding::same(8.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    save_pending = true;
+                                }
+                            } else if self.needs_passphrase {
                                 ui.label(RichText::new("Unlock saved login").size(18.0).strong().color(TEXT));
                                 ui.add_space(8.0);
                                 ui.label(
@@ -1259,48 +1435,77 @@ impl App {
                                 {
                                     unlock = true;
                                 }
-                            } else {
+                            } else if self.qr_rx.is_some() || self.qr_url.is_some() {
                                 ui.label(RichText::new("Sign in with Steam").size(18.0).strong().color(TEXT));
+                                ui.add_space(6.0);
+                                ui.label(RichText::new(&self.qr_status).size(13.0).color(MUTED));
                                 ui.add_space(8.0);
-                                ui.label(
-                                    RichText::new("Steamhurst uses Steam's own QR login. Your password is never saved.")
-                                        .size(13.0)
-                                        .color(MUTED),
-                                );
-                                ui.add_space(12.0);
-                                egui::Grid::new("login-steps")
-                                    .num_columns(2)
-                                    .spacing([12.0, 8.0])
-                                    .show(ui, |ui| {
-                                        ui.label(RichText::new("1").strong().color(ACCENT));
-                                        ui.label(RichText::new("Open a terminal and run `steamhurst login`.").color(TEXT));
-                                        ui.end_row();
-                                        ui.label(RichText::new("2").strong().color(ACCENT));
-                                        ui.label(RichText::new("Scan the QR code with the Steam mobile app.").color(TEXT));
-                                        ui.end_row();
-                                        ui.label(RichText::new("3").strong().color(ACCENT));
-                                        ui.label(RichText::new("Return here and press Refresh.").color(TEXT));
-                                        ui.end_row();
+                                if let Some(url) = &self.qr_url {
+                                    ui.vertical_centered(|ui| {
+                                        draw_qr(ui, url, 240.0);
                                     });
-                                ui.add_space(14.0);
+                                    ui.add_space(6.0);
+                                    ui.add(
+                                        egui::Label::new(RichText::new(url).size(10.0).color(MUTED))
+                                            .selectable(true),
+                                    );
+                                    ui.label(
+                                        RichText::new("In the Steam mobile app: Steam Guard > Sign in with QR code.")
+                                            .size(11.0)
+                                            .color(MUTED),
+                                    );
+                                } else {
+                                    ui.add_space(20.0);
+                                    ui.spinner();
+                                    ui.add_space(20.0);
+                                }
+                                ui.add_space(10.0);
                                 if ui
                                     .add(
-                                        egui::Button::new(RichText::new("I signed in — Refresh").color(Color32::from_rgb(8, 20, 20)))
-                                            .fill(ACCENT)
+                                        egui::Button::new(RichText::new("Cancel").color(TEXT))
+                                            .fill(CARD)
                                             .rounding(Rounding::same(8.0)),
                                     )
                                     .clicked()
                                 {
-                                    refresh = true;
+                                    cancel = true;
                                 }
-                            }
-                            if !self.login_notice.is_empty() {
+                            } else {
+                                ui.label(RichText::new("Sign in with Steam").size(18.0).strong().color(TEXT));
+                                ui.add_space(6.0);
+                                ui.label(
+                                    RichText::new("Use the Steam mobile app to scan a QR code. Your Steam password is never typed here and never saved.")
+                                        .size(13.0)
+                                        .color(MUTED),
+                                );
                                 ui.add_space(12.0);
-                                ui.label(RichText::new(&self.login_notice).size(12.0).color(WARN));
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("  Show QR code  ")
+                                                .size(15.0)
+                                                .strong()
+                                                .color(Color32::from_rgb(8, 20, 20)),
+                                        )
+                                        .fill(ACCENT)
+                                        .rounding(Rounding::same(8.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    begin_qr = true;
+                                }
+                                if !self.login_notice.is_empty() {
+                                    ui.add_space(10.0);
+                                    ui.label(RichText::new(&self.login_notice).size(12.0).color(WARN));
+                                }
+                                if !self.qr_status.is_empty() {
+                                    ui.add_space(8.0);
+                                    ui.label(RichText::new(&self.qr_status).size(12.0).color(WARN));
+                                }
                             }
                         });
                     if !self.status.is_empty() {
-                        ui.add_space(14.0);
+                        ui.add_space(12.0);
                         ui.label(RichText::new(&self.status).size(12.0).color(MUTED));
                     }
                 });
@@ -1311,8 +1516,14 @@ impl App {
                 self.refresh(ctx);
             }
         }
-        if refresh {
-            self.refresh(ctx);
+        if begin_qr {
+            self.begin_qr_login(ctx);
+        }
+        if cancel {
+            self.cancel_login();
+        }
+        if save_pending {
+            self.save_pending_session(ctx);
         }
     }
 
@@ -1322,6 +1533,7 @@ impl App {
         }
         let mut save_key = false;
         let mut clear_key = false;
+        let mut sign_out = false;
         let mut open = self.show_settings;
         egui::Window::new("Settings")
             .open(&mut open)
@@ -1424,6 +1636,28 @@ impl App {
                         ui.label(RichText::new(root.display().to_string()).size(11.0).color(MUTED));
                     }
                 }
+                ui.add_space(12.0);
+                section_label(ui, "ACCOUNT");
+                if let Some(session) = &self.session {
+                    ui.label(
+                        RichText::new(format!(
+                            "Signed in as {} ({}).",
+                            session.account_name, session.steam_id
+                        ))
+                        .size(12.0)
+                        .color(TEXT),
+                    );
+                }
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new("Sign out").color(TEXT))
+                            .fill(Color32::from_rgb(90, 42, 42))
+                            .rounding(Rounding::same(8.0)),
+                    )
+                    .clicked()
+                {
+                    sign_out = true;
+                }
                 ui.add_space(8.0);
                 ui.label(
                     RichText::new(format!(
@@ -1464,12 +1698,39 @@ impl App {
                 Err(error) => self.api_key_notice = error.to_string(),
             }
         }
+        if sign_out {
+            match VaultStore::new(self.data_dir.clone()).clear() {
+                Ok(()) => {
+                    self.session = None;
+                    self.games.clear();
+                    self.preview = None;
+                    self.warnings.clear();
+                    self.needs_passphrase = false;
+                    self.pending_session = None;
+                    self.cancel_login();
+                    self.login_notice =
+                        "Signed out. Sign in below with the Steam mobile app.".to_string();
+                    self.status = "Signed out.".to_string();
+                    self.show_settings = false;
+                }
+                Err(error) => self.status = format!("Could not sign out: {error}"),
+            }
+        }
     }
 }
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_login(ctx);
         self.poll_messages();
+        if self.auto_refresh {
+            if self.session.is_some() && !self.loading {
+                self.auto_refresh = false;
+                self.refresh(ctx);
+            } else if self.session.is_none() {
+                self.auto_refresh = false;
+            }
+        }
         self.poll_idle(ctx);
         self.draw_top(ctx);
         self.draw_sidebar(ctx);
@@ -1523,8 +1784,7 @@ async fn load_data(
         }
         Some(_) => {
             warnings.push(
-                "The saved session has no Steam ID. Run `steamhurst login` again for drop counts."
-                    .to_string(),
+                "The saved session has no Steam ID. Sign in again for drop counts.".to_string(),
             );
             drops::WebData::default()
         }
@@ -1595,6 +1855,37 @@ fn pill(ui: &mut egui::Ui, text: &str, color: Color32) {
         .show(ui, |ui| {
             ui.label(RichText::new(text).size(12.0).color(color));
         });
+}
+
+fn draw_qr(ui: &mut egui::Ui, url: &str, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, Rounding::same(8.0), Color32::WHITE);
+    let Ok(code) = qrcode::QrCode::new(url.as_bytes()) else {
+        return;
+    };
+    let width = code.width();
+    if width == 0 {
+        return;
+    }
+    let colors = code.to_colors();
+    let margin = size * 0.05;
+    let cell = (size - margin * 2.0) / width as f32;
+    for (index, color) in colors.iter().enumerate() {
+        if *color == qrcode::Color::Dark {
+            let x = index % width;
+            let y = index / width;
+            let min = egui::pos2(
+                rect.left() + margin + x as f32 * cell,
+                rect.top() + margin + y as f32 * cell,
+            );
+            painter.rect_filled(
+                Rect::from_min_size(min, Vec2::splat(cell + 0.5)),
+                0.0,
+                Color32::BLACK,
+            );
+        }
+    }
 }
 
 fn format_duration(seconds: u64) -> String {

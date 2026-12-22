@@ -7,9 +7,9 @@ of a wider platform or ecosystem.
 
 **Status:** P2, P3, P4 packaging and the P6 desktop UI with safety fail-safes are implemented.
 Commands: `login`, `status`, `library`, `logout`, `idle`, `achievements`, `drops`, `artwork`,
-`api-key`, `gui` (alias `ui`), `completions` and `doctor`. Release v0.1.0 is published on
-GitHub; v0.1.1 adds the ARM64 AppImage. Live account checks for idling, achievements and card
-drop counts are still pending.
+`api-key`, `gui` (alias `ui`), `completions` and `doctor`. Release v0.1.2 adds the Windows
+installer, sign-in inside the desktop window and the double-click fix for Windows. Live
+account checks for idling, achievements and card drop counts are still pending.
 See [ROADMAP.md](ROADMAP.md).
 
 > Steamhurst is not made, endorsed or supported by Valve. Automated Steam idling can conflict
@@ -131,9 +131,12 @@ is missing, drop counts are shown as unknown and the playtime refund guard canno
 - Farm plan panel: cards or playtime mode, minutes per game, optional total duration,
   fail-safe toggles, Start/Stop and live session state from `idle_state.json`.
 - Settings window: Steam Web API key (saved in the OS keyring), whitelist and blacklist app IDs,
-  and the detected Steam folders.
-- Sign-in uses the existing session from the OS keyring or the encrypted vault passphrase.
-  QR login still runs in a terminal with `steamhurst login`.
+  the detected Steam folders, and Sign out.
+- Sign-in inside the window: press **Show QR code**, scan it with the Steam mobile app
+  (Steam Guard > Sign in with QR code), and approve the sign-in. The token is saved in the OS
+  keyring. When the keyring is missing, the window asks for a vault passphrase instead.
+- An existing session from the OS keyring or the encrypted vault loads at start and the
+  library refreshes on its own.
 
 The UI starts idling as the normal `steamhurst idle start --explicit` child process, so state,
 stop and history stay in one place. Closing the window does not stop a running session; use
@@ -171,8 +174,9 @@ Steam one, and fill the same `Game` fields; selection and UI code do not need ch
 ## Releases and install
 
 Download packages from the [latest release](https://github.com/Axpredate/Steamhurst/releases/latest).
-The release workflow runs on tags `v*` and builds four packages plus `SHA256SUMS`:
+The release workflow runs on tags `v*` and builds these packages plus `SHA256SUMS`:
 
+- `steamhurst-windows-x64-setup.exe` (Windows installer)
 - `steamhurst-windows-x64.zip`
 - `steamhurst-linux-x64.tar.gz`
 - `steamhurst-linux-arm64.tar.gz`
@@ -197,13 +201,15 @@ chmod +x steamhurst-linux-arm64/steamhurst
 
 Windows steps:
 
-- Unzip `steamhurst-windows-x64.zip`.
-- Double-click `steamhurst.exe` to open the desktop app.
-- For commands, open Command Prompt or PowerShell in the unzipped folder and run
-  `.\steamhurst.exe doctor --json`, `.\steamhurst.exe login`, and so on.
-
-The desktop app uses the saved Steam login. Run `steamhurst login` once in a terminal before
-the first use of the window.
+- For the installer, run `steamhurst-windows-x64-setup.exe`. It installs Steamhurst to
+  `C:\Program Files\Steamhurst`, adds Start Menu and Desktop shortcuts, and adds an uninstall
+  entry in Settings > Apps.
+- For the zip, unzip `steamhurst-windows-x64.zip` and double-click `steamhurst.exe` to open the
+  desktop app.
+- Sign in inside the window: press **Show QR code**, then scan it with the Steam mobile app.
+  Add the optional Steam Web API key in **Settings**.
+- For commands, open Command Prompt or PowerShell in the `C:\Program Files\Steamhurst`
+  folder and run `.\steamhurst.exe doctor --json`, `.\steamhurst.exe login`, and so on.
 
 ARM64 AppImage steps (needs a Linux desktop with X11 for the window):
 

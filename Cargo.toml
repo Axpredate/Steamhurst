@@ -1,6 +1,6 @@
 [package]
 name = "steamhurst"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.88"
 license = "MIT"
@@ -36,7 +36,7 @@ tokio = { version = "1.48", features = ["rt-multi-thread", "macros", "time", "si
 zeroize = "1.9"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 codegen-units = 1

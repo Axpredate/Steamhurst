@@ -935,10 +935,12 @@ fn start_gui_from_explorer() -> bool {
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
+    let mut from_explorer = false;
     let command = match cli.command {
         Some(command) => command,
         None => {
             if start_gui_from_explorer() {
+                from_explorer = true;
                 Commands::Gui
             } else {
                 let mut command = Cli::command();
@@ -951,11 +953,42 @@ async fn main() -> ExitCode {
     match run(command).await {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("{}", redact::redact(&error.to_string()));
+            let message = redact::redact(&error.to_string());
+            eprintln!("{message}");
+            if from_explorer {
+                show_error_box(&format!("Steamhurst could not start:\n\n{message}"));
+            }
             ExitCode::from(1)
         }
     }
 }
+
+/// Shows a native error box. Used on Windows when the console was detached and the window
+/// could not open, so the program does not close without a message.
+#[cfg(all(windows, feature = "ui"))]
+fn show_error_box(message: &str) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    let text: Vec<u16> = std::ffi::OsStr::new(message)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let title: Vec<u16> = std::ffi::OsStr::new("Steamhurst")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
+#[cfg(not(all(windows, feature = "ui")))]
+fn show_error_box(_message: &str) {}
 
 #[cfg(test)]
 mod tests {

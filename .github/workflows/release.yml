@@ -22,7 +22,7 @@ jobs:
       - name: Install cross linkers, zip and QEMU
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64 zip qemu-user-static
+          sudo apt-get install -y gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64 zip nsis qemu-user-static
       - name: Build release binaries
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
@@ -77,6 +77,8 @@ jobs:
           cp target/x86_64-pc-windows-gnu/release/steamhurst.exe "$dir/steamhurst.exe"
           cp README.md LICENSE SECURITY.md "$dir/"
           (cd dist && zip -qr steamhurst-windows-x64.zip steamhurst-windows-x64)
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          makensis /NOCD -DVERSION="$version" packaging/windows/installer.nsi
           rm -rf "$dir"
           appdir="dist/Steamhurst.AppDir"
           rm -rf "$appdir"
@@ -93,7 +95,7 @@ jobs:
             --runtime-file tools/runtime-aarch64 \
             "$appdir" dist/steamhurst-linux-arm64.AppImage
           rm -rf "$appdir"
-          (cd dist && sha256sum *.tar.gz *.zip *.AppImage > SHA256SUMS)
+          (cd dist && sha256sum *.tar.gz *.zip *.AppImage *.exe > SHA256SUMS)
           cat dist/SHA256SUMS
       - name: Smoke test ARM64 AppImage
         run: |

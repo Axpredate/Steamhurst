@@ -2,6 +2,21 @@
 
 All notable changes to Steamhurst are recorded here.
 
+## [0.1.2] - 2026-12-22
+
+### Added - Windows installer and sign-in inside the desktop window
+
+- Windows installer `steamhurst-windows-x64-setup.exe`, built with NSIS: installs to
+  `C:\Program Files\Steamhurst`, adds Start Menu and Desktop shortcuts, and registers an uninstall
+  entry. `SHA256SUMS` now also covers the installer.
+- QR sign-in inside the desktop window: **Show QR code** draws the Steam QR code, waits for the
+  scan and saves the session in the OS keyring. When the keyring is missing, the window asks for
+  a vault passphrase. The saved session loads at start and the library refreshes on its own.
+- **Sign out** in the Settings window. Steam Web API key setup and removal already live there.
+- Windows: double-clicking `steamhurst.exe` opens the desktop app instead of printing help and
+  closing the console. If the window cannot open, a message box shows the error instead of
+  closing without a message.
+
 ## [0.1.1] - 2026-12-22
 
 ### Added - ARM64 AppImage
