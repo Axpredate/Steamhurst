@@ -42,6 +42,7 @@ The binary is `target/release/steamhurst` (`steamhurst.exe` on Windows).
 
 ```sh
 steamhurst login                     # QR login (recommended); scans with the Steam mobile app
+steamhurst login --local             # use the Steam account signed in on this PC (Windows)
 steamhurst login --no-keyring        # QR login, save token in an encrypted vault file
 steamhurst login --password          # account name, password and Steam Guard
 steamhurst status [--json]           # check the saved token with a live Steam connection
@@ -69,9 +70,13 @@ steamhurst gui                       # open the desktop app (alias: steamhurst u
 steamhurst completions bash          # print shell completions to stdout
 ```
 
-`login` uses a QR code by default. Password login supports Steam Guard email codes, mobile
-authenticator codes and mobile/email approval. The Steam password is never saved. Steamhurst
-saves only a refresh token and an optional Steam Guard machine token.
+`login` uses a QR code by default. On Windows, `login --local` (or **Continue as ...** in the
+window) uses the account already signed in to the Steam client on this PC. It needs the Steam
+client with **Remember my password** turned on. Steamhurst decrypts the saved refresh token for
+the current Windows user only, never shows or logs it, and saves it like a QR login. Password
+login supports Steam Guard email codes, mobile authenticator codes and mobile/email approval.
+The Steam password is never saved. Steamhurst saves only a refresh token and an optional
+Steam Guard machine token.
 
 ### Token storage
 
@@ -135,7 +140,11 @@ has three pages in a left sidebar:
   blacklist buttons, and a Start idling button in the filter row.
 - **Settings**: Steam account and Sign out, Steam Web API key (saved in the OS keyring),
   whitelist and blacklist app IDs, detected Steam folders, and an About card.
-- Sign-in inside the window: press **Show QR code**, scan it with the Steam mobile app
+- Sign-in inside the window (Windows): Steamhurst finds the accounts in the local Steam client
+  and lists them, with the account in use marked **In use now**. Press **Continue as ...** to
+  sign in without a QR code. Press **Check Steam again** to refresh the list. Other systems use
+  the QR code.
+- Sign-in inside the window with QR: press **Show QR code**, scan it with the Steam mobile app
   (Steam Guard > Sign in with QR code), and approve the sign-in. The token is saved in the OS
   keyring. When the keyring is missing, the window asks for a vault passphrase instead.
 - A bottom status bar shows the latest message, and a Refresh button sits in the top bar.
@@ -213,7 +222,8 @@ Windows steps:
   Menu and type `Steamhurst`.
 - For the zip, unzip `steamhurst-windows-x64.zip` and double-click `steamhurst.exe` to open the
   desktop app.
-- Sign in inside the window: press **Show QR code**, then scan it with the Steam mobile app.
+- Sign in inside the window: press **Continue as ...** to use the account signed in to your
+  Steam client (no QR code), or press **Show QR code** and scan it with the Steam mobile app.
   Add the optional Steam Web API key in **Settings**.
 - For commands, open Command Prompt or PowerShell in the
   `%LOCALAPPDATA%\Programs\Steamhurst` folder and run `.\steamhurst.exe doctor --json`,

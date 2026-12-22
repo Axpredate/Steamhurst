@@ -2,6 +2,21 @@
 
 All notable changes to Steamhurst are recorded here.
 
+## [0.2.1] - 2026-12-22
+
+### Added - sign in with the Steam account on this PC (Windows)
+
+- The sign-in screen now finds the accounts in the local Steam client and lists them, with the
+  account in use marked **In use now**. Press **Continue as ...** to sign in. No QR code or
+  password is needed. **Check Steam again** refreshes the list.
+- Steamhurst reads the active account from the Steam client settings and decrypts that account's
+  saved refresh token with Windows DPAPI (current user only). The token is never shown or logged
+  and is saved in the same keyring or vault as a QR sign-in.
+- New CLI flag `steamhurst login --local` uses the account signed in to the Steam client on this
+  PC.
+- Steam folder detection on Windows now also uses the Steam path from the registry, so libraries
+  on other drives are found.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added - simpler desktop UI and a no-admin Windows installer

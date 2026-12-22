@@ -15,6 +15,7 @@ pub mod provider;
 pub mod redact;
 pub mod session;
 pub mod steam;
+pub mod steam_local;
 #[cfg(feature = "ui")]
 pub mod ui;
 pub mod vault;

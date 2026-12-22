@@ -25,6 +25,7 @@ use crate::paths;
 use crate::policy;
 use crate::session::Session;
 use crate::steam;
+use crate::steam_local;
 use crate::vault::{Backend, VaultStore};
 
 const BG: Color32 = Color32::from_rgb(10, 14, 24);
@@ -115,6 +116,7 @@ struct App {
     qr_rx: Option<Receiver<LoginMessage>>,
     qr_url: Option<String>,
     qr_status: String,
+    local_accounts: Vec<steam_local::LocalAccount>,
     pending_session: Option<Session>,
     new_passphrase: String,
     new_passphrase_repeat: String,
@@ -170,6 +172,11 @@ impl App {
             qr_rx: None,
             qr_url: None,
             qr_status: String::new(),
+            local_accounts: if cfg!(windows) {
+                steam_local::accounts()
+            } else {
+                Vec::new()
+            },
             pending_session: None,
             new_passphrase: String::new(),
             new_passphrase_repeat: String::new(),
@@ -212,8 +219,12 @@ impl App {
             None => {
                 self.session = None;
                 self.needs_passphrase = false;
-                self.login_notice =
-                    "No saved Steam login. Sign in below with the Steam mobile app.".to_string();
+                self.login_notice = if cfg!(windows) {
+                    "No saved Steam login. Use your Steam account on this PC, or sign in with the Steam mobile app."
+                        .to_string()
+                } else {
+                    "No saved Steam login. Sign in below with the Steam mobile app.".to_string()
+                };
             }
             Some(Backend::Keyring) => match store.load_keyring() {
                 Ok(session) => {
@@ -313,33 +324,38 @@ impl App {
             LoginMessage::Done(session) => {
                 self.qr_rx = None;
                 self.qr_url = None;
-                let store = VaultStore::new(self.data_dir.clone());
-                match store.save_keyring(&session) {
-                    Ok(true) => {
-                        self.session = Some(session);
-                        self.pending_session = None;
-                        self.login_notice.clear();
-                        self.qr_status.clear();
-                        self.page = Page::Home;
-                        self.status = "Signed in. Reading library and card drops...".to_string();
-                        self.refresh(ctx);
-                    }
-                    Ok(false) => {
-                        self.pending_session = Some(session);
-                        self.save_notice =
-                            "The OS keyring is not available. Set a vault passphrase to save this login on this computer."
-                                .to_string();
-                    }
-                    Err(error) => {
-                        self.qr_status =
-                            format!("Signed in, but could not save the login: {error}");
-                    }
-                }
+                self.accept_session(session, ctx);
             }
             LoginMessage::Failed(error) => {
                 self.qr_rx = None;
                 self.qr_url = None;
                 self.qr_status = error;
+            }
+        }
+    }
+
+    fn accept_session(&mut self, session: Session, ctx: &egui::Context) {
+        let store = VaultStore::new(self.data_dir.clone());
+        match store.save_keyring(&session) {
+            Ok(true) => {
+                self.session = Some(session);
+                self.pending_session = None;
+                self.login_notice.clear();
+                self.qr_status.clear();
+                self.qr_rx = None;
+                self.qr_url = None;
+                self.page = Page::Home;
+                self.status = "Signed in. Reading library and card drops...".to_string();
+                self.refresh(ctx);
+            }
+            Ok(false) => {
+                self.pending_session = Some(session);
+                self.save_notice =
+                    "The OS keyring is not available. Set a vault passphrase to save this login on this computer."
+                        .to_string();
+            }
+            Err(error) => {
+                self.login_notice = format!("Signed in, but could not save the login: {error}");
             }
         }
     }
@@ -1767,6 +1783,8 @@ impl App {
         let mut begin_qr = false;
         let mut cancel = false;
         let mut save_pending = false;
+        let mut local_login: Option<usize> = None;
+        let mut rescan_local = false;
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
@@ -1888,7 +1906,70 @@ impl App {
                                     cancel = true;
                                 }
                             } else {
-                                ui.label(RichText::new("Sign in with Steam").size(18.0).strong().color(TEXT));
+                                let have_local = cfg!(windows) && !self.local_accounts.is_empty();
+                                if cfg!(windows) {
+                                    ui.label(RichText::new("Use Steam on this PC").size(18.0).strong().color(TEXT));
+                                    ui.add_space(6.0);
+                                    if self.local_accounts.is_empty() {
+                                        ui.label(
+                                            RichText::new("No Steam account found on this PC. Open the Steam client and sign in, then press Check Steam again. Or use the QR code below.")
+                                                .size(13.0)
+                                                .color(MUTED),
+                                        );
+                                    } else {
+                                        ui.label(
+                                            RichText::new("No QR code needed. Pick the Steam account signed in on this PC.")
+                                                .size(13.0)
+                                                .color(MUTED),
+                                        );
+                                        ui.add_space(10.0);
+                                        let running = steam_local::steam_running();
+                                        for (index, account) in self.local_accounts.iter().enumerate() {
+                                            ui.horizontal(|ui| {
+                                                let label = format!(
+                                                    "  Continue as {} ({})  ",
+                                                    account.persona_name, account.account_name
+                                                );
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            RichText::new(label)
+                                                                .size(14.0)
+                                                                .strong()
+                                                                .color(Color32::from_rgb(8, 20, 20)),
+                                                        )
+                                                        .fill(ACCENT)
+                                                        .rounding(Rounding::same(8.0)),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    local_login = Some(index);
+                                                }
+                                                if account.active {
+                                                    let tag = if running { "In use now" } else { "Last used" };
+                                                    ui.label(RichText::new(tag).size(11.0).color(MUTED));
+                                                }
+                                            });
+                                        }
+                                    }
+                                    ui.add_space(8.0);
+                                    if ui
+                                        .add(
+                                            egui::Button::new(RichText::new("Check Steam again").size(12.0).color(TEXT))
+                                                .fill(CARD)
+                                                .rounding(Rounding::same(8.0)),
+                                        )
+                                        .clicked()
+                                    {
+                                        rescan_local = true;
+                                    }
+                                    ui.add_space(14.0);
+                                    ui.separator();
+                                    ui.add_space(10.0);
+                                    ui.label(RichText::new("Or sign in with a QR code").size(14.0).strong().color(TEXT));
+                                } else {
+                                    ui.label(RichText::new("Sign in with Steam").size(18.0).strong().color(TEXT));
+                                }
                                 ui.add_space(6.0);
                                 ui.label(
                                     RichText::new("Use the Steam mobile app to scan a QR code. Your Steam password is never typed here and never saved.")
@@ -1896,19 +1977,21 @@ impl App {
                                         .color(MUTED),
                                 );
                                 ui.add_space(12.0);
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new("  Show QR code  ")
-                                                .size(15.0)
-                                                .strong()
-                                                .color(Color32::from_rgb(8, 20, 20)),
-                                        )
-                                        .fill(ACCENT)
-                                        .rounding(Rounding::same(8.0)),
+                                let qr_button = if have_local {
+                                    egui::Button::new(RichText::new("  Show QR code  ").size(14.0).color(TEXT))
+                                        .fill(CARD)
+                                        .rounding(Rounding::same(8.0))
+                                } else {
+                                    egui::Button::new(
+                                        RichText::new("  Show QR code  ")
+                                            .size(15.0)
+                                            .strong()
+                                            .color(Color32::from_rgb(8, 20, 20)),
                                     )
-                                    .clicked()
-                                {
+                                    .fill(ACCENT)
+                                    .rounding(Rounding::same(8.0))
+                                };
+                                if ui.add(qr_button).clicked() {
                                     begin_qr = true;
                                 }
                                 if !self.login_notice.is_empty() {
@@ -1941,6 +2024,31 @@ impl App {
         }
         if save_pending {
             self.save_pending_session(ctx);
+        }
+        if rescan_local {
+            self.local_accounts = if cfg!(windows) {
+                steam_local::accounts()
+            } else {
+                Vec::new()
+            };
+            self.login_notice = if self.local_accounts.is_empty() {
+                "No Steam account found. Open Steam, sign in with 'Remember my password', then press Check Steam again."
+                    .to_string()
+            } else {
+                String::new()
+            };
+        }
+        if let Some(index) = local_login {
+            if let Some(account) = self.local_accounts.get(index).cloned() {
+                match steam_local::login_account(&account) {
+                    Ok(session) => {
+                        self.login_notice.clear();
+                        self.qr_status.clear();
+                        self.accept_session(session, ctx);
+                    }
+                    Err(error) => self.login_notice = error.to_string(),
+                }
+            }
         }
     }
 
@@ -2179,9 +2287,18 @@ impl App {
                     self.needs_passphrase = false;
                     self.pending_session = None;
                     self.cancel_login();
+                    self.local_accounts = if cfg!(windows) {
+                        steam_local::accounts()
+                    } else {
+                        Vec::new()
+                    };
                     self.page = Page::Home;
-                    self.login_notice =
-                        "Signed out. Sign in below with the Steam mobile app.".to_string();
+                    self.login_notice = if cfg!(windows) {
+                        "Signed out. Use your Steam account on this PC, or sign in with the Steam mobile app."
+                            .to_string()
+                    } else {
+                        "Signed out. Sign in below with the Steam mobile app.".to_string()
+                    };
                     self.status = "Signed out.".to_string();
                 }
                 Err(error) => self.status = format!("Could not sign out: {error}"),

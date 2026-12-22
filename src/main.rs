@@ -13,7 +13,7 @@ use steamhurst::steam::{
     AccountStatus, AchievementListReport, AchievementPreview, IdleReport, LibraryReport,
 };
 use steamhurst::vault::{Backend, VaultStore};
-use steamhurst::{artwork, doctor, paths, policy, redact, steam, VERSION};
+use steamhurst::{artwork, doctor, paths, policy, redact, steam, steam_local, VERSION};
 use steamhurst::{Result, SteamhurstError};
 use zeroize::Zeroizing;
 
@@ -44,6 +44,9 @@ enum Commands {
         /// Do not use the OS keyring. Use an encrypted vault file with a passphrase.
         #[arg(long)]
         no_keyring: bool,
+        /// Use the Steam account signed in on this PC (Windows only). No QR code needed.
+        #[arg(long)]
+        local: bool,
     },
     /// Check the saved Steam login with a live connection.
     Status {
@@ -381,8 +384,11 @@ async fn run(command: Commands) -> Result<ExitCode> {
             password,
             account,
             no_keyring,
+            local,
         } => {
-            let session = if password {
+            let session = if local {
+                steam_local::login()?
+            } else if password {
                 steam::login_with_password(account.as_deref()).await?
             } else {
                 steam::login_with_qr().await?

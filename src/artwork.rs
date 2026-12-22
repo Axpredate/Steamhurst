@@ -178,6 +178,9 @@ pub fn steam_roots() -> Vec<PathBuf> {
             roots.push(PathBuf::from(path));
         }
     }
+    if let Some(path) = crate::steam_local::registry_steam_path() {
+        roots.push(path);
+    }
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from);
