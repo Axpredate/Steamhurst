@@ -154,6 +154,7 @@ impl App {
             .duration_minutes
             .map(|minutes| minutes.to_string())
             .unwrap_or_default();
+        let rotate_minutes = settings.rotate_minutes.max(1);
         let mut app = Self {
             data_dir: data_dir.clone(),
             art_store: ArtworkStore::detect(&data_dir),
@@ -186,7 +187,7 @@ impl App {
             warnings: Vec::new(),
             status: "Ready.".to_string(),
             mode,
-            rotate_minutes: settings.rotate_minutes.max(1),
+            rotate_minutes,
             duration_text,
             child: None,
             idle_state: None,
