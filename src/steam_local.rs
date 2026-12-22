@@ -49,12 +49,7 @@ struct VdfParser<'a> {
 
 impl<'a> VdfParser<'a> {
     fn next_non_space(&mut self) -> Option<char> {
-        for ch in self.chars.by_ref() {
-            if !ch.is_whitespace() {
-                return Some(ch);
-            }
-        }
-        None
+        self.chars.by_ref().find(|ch| !ch.is_whitespace())
     }
 
     fn read_quoted(&mut self) -> String {
