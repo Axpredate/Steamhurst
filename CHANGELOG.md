@@ -2,14 +2,16 @@
 
 All notable changes to Steamhurst are recorded here.
 
-## [Unreleased]
+## [0.1.1] - 2026-12-22
 
-### Added - v0.1.1 ARM64 AppImage
+### Added - ARM64 AppImage
 
 - `steamhurst-linux-arm64.AppImage` in the release workflow, built with appimagetool and the
   type2 ARM64 runtime. It starts the desktop app with no arguments, or the CLI with arguments.
   Added desktop entry, AppRun and icon under `packaging/`. Smoke test unpacks the AppImage and
-  runs `doctor --json` under QEMU. Published release v0.1.0 is in the repository history.
+  runs `doctor --json` under QEMU.
+
+## [0.1.0] - 2026-12-21
 
 ### Added - P6 card drop counts, safety fail-safes and desktop UI
 

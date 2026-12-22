@@ -2,7 +2,8 @@
 
 **Status:** P0, P1, P2, P3, P4 packaging and P6 (drop counts, fail-safes, desktop UI) are
 implemented. P1, P2, P3, card drop counts and the UI need manual checks on a real account and
-screen. Release v0.1.0 is published. The repository is public.
+screen. Release v0.1.0 is published, and v0.1.1 adds the ARM64 AppImage. The repository is
+public.
 
 | Phase | Goal | Status |
 |---|---|---|

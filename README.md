@@ -8,7 +8,8 @@ of a wider platform or ecosystem.
 **Status:** P2, P3, P4 packaging and the P6 desktop UI with safety fail-safes are implemented.
 Commands: `login`, `status`, `library`, `logout`, `idle`, `achievements`, `drops`, `artwork`,
 `api-key`, `gui` (alias `ui`), `completions` and `doctor`. Release v0.1.0 is published on
-GitHub. Live account checks for idling, achievements and card drop counts are still pending.
+GitHub; v0.1.1 adds the ARM64 AppImage. Live account checks for idling, achievements and card
+drop counts are still pending.
 See [ROADMAP.md](ROADMAP.md).
 
 > Steamhurst is not made, endorsed or supported by Valve. Automated Steam idling can conflict
