@@ -27,6 +27,9 @@ All notable changes to Steamhurst are recorded here.
   tokens are requested for packages and apps that need them. This fixes an empty game list when
   Steam does send the license list (QR sign-in).
 - The license list wait is now 5 seconds (was 25 seconds).
+- The Windows installer now finds an older Steamhurst and replaces it in place. It has no
+  folder page, so the user cannot pick a second folder. It also removes an old copy in
+  another folder, so a PC does not keep two versions.
 
 ## [0.2.1] - 2026-12-22
 

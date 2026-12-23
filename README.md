@@ -231,6 +231,9 @@ Windows steps:
   `%LOCALAPPDATA%\Programs\Steamhurst` for the current user only (no administrator prompt), adds
   Start Menu and Desktop shortcuts, adds an uninstall entry in Settings > Apps, and opens the
   app when install finishes.
+- A new version finds the older Steamhurst and replaces it in the same folder, so a PC keeps
+  only one copy. It also removes an old copy in another folder. Close the app before you
+  install: a running copy blocks the file replace, and the setup then asks to retry or stop.
 - To find the app later: use the **Steamhurst** shortcut on the Desktop, or open the Start
   Menu and type `Steamhurst`.
 - For the zip, unzip `steamhurst-windows-x64.zip` and double-click `steamhurst.exe` to open the
