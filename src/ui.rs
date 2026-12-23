@@ -2117,7 +2117,7 @@ impl App {
                                 ui.add_space(4.0);
                                 ui.label(
                                     RichText::new(
-                                        "A free key from steamcommunity.com/dev/apikey lets Steamhurst read remaining card drops and playtime. It is saved in the OS keyring, never in a file.",
+                                        "A free key from steamcommunity.com/dev/apikey adds remaining card drops and playtime. The game list after a local sign-in does not need a key on Windows: Steamhurst asks the running Steam client for your games. The key is saved in the OS keyring, never in a file.",
                                     )
                                     .size(12.0)
                                     .color(MUTED),
@@ -2131,7 +2131,7 @@ impl App {
                                         "Key saved in the OS keyring.".to_string()
                                     }
                                     drops::ApiKeyStatus::Missing => {
-                                        "No key set. Drop counts are unknown.".to_string()
+                                        "No key set. Card drops and playtime are unknown. On Windows, the game list still loads from the signed-in Steam client.".to_string()
                                     }
                                 };
                                 ui.label(
@@ -2386,7 +2386,7 @@ async fn load_data(
         }
         None => {
             warnings.push(
-                "No Steam Web API key: card drops and playtime are unknown. Add a key in Settings for drop counts and the refund guard."
+                "No Steam Web API key: card drops and playtime are unknown. Add a key in Settings for drop counts, playtime and the refund guard."
                     .to_string(),
             );
             drops::WebData::default()

@@ -22,7 +22,9 @@ See [ROADMAP.md](ROADMAP.md).
 - Rust stable 1.88 or newer (for building)
 - A Steam account for login and library commands
 - Optional: a free Steam Web API key for card drop counts and playtime. Get one at
-  <https://steamcommunity.com/dev/apikey> and run `steamhurst api-key set`.
+  <https://steamcommunity.com/dev/apikey> and run `steamhurst api-key set`. The game list
+  does not need a key: on Windows, Steamhurst asks the running Steam client for your games
+  (the keyless local helper), and a QR sign-in gets it from Steam directly.
 - Optional for the desktop app: a desktop session with X11 (Linux) or Windows. Build with
   `--no-default-features` for a small CLI-only binary.
 - `doctor` works offline and needs no account
@@ -77,6 +79,16 @@ the current Windows user only, never shows or logs it, and saves it like a QR lo
 login supports Steam Guard email codes, mobile authenticator codes and mobile/email approval.
 The Steam password is never saved. Steamhurst saves only a refresh token and an optional
 Steam Guard machine token.
+
+A local sign-in uses the same Steam session as the running Steam client. Steam does not send
+the game list to that second connection. On Windows, Steamhurst asks the running Steam client
+which apps you own (the **keyless local helper**), so the game list loads without a key while
+Steam is running and signed in. The helper uses the Steam client library (`steamclient64.dll`) that Steam already
+has, and the account's cached package list for candidate app IDs. It works offline and does
+not sign in again or touch the Steam client session. If the helper cannot run (for example
+Steam is closed or this is not Windows), Steamhurst
+reads the game list with your Steam Web API key instead: add it in **Settings** (or with
+`steamhurst api-key set`). A QR sign-in gets the game list from Steam directly.
 
 ### Token storage
 
@@ -142,8 +154,9 @@ has three pages in a left sidebar:
   whitelist and blacklist app IDs, detected Steam folders, and an About card.
 - Sign-in inside the window (Windows): Steamhurst finds the accounts in the local Steam client
   and lists them, with the account in use marked **In use now**. Press **Continue as ...** to
-  sign in without a QR code. Press **Check Steam again** to refresh the list. Other systems use
-  the QR code.
+  sign in without a QR code. Press **Check Steam again** to refresh the list. On Windows, the
+  game list loads from the running Steam client, so no key is needed. Other systems use the QR
+  code.
 - Sign-in inside the window with QR: press **Show QR code**, scan it with the Steam mobile app
   (Steam Guard > Sign in with QR code), and approve the sign-in. The token is saved in the OS
   keyring. When the keyring is missing, the window asks for a vault passphrase instead.
@@ -224,7 +237,8 @@ Windows steps:
   desktop app.
 - Sign in inside the window: press **Continue as ...** to use the account signed in to your
   Steam client (no QR code), or press **Show QR code** and scan it with the Steam mobile app.
-  Add the optional Steam Web API key in **Settings**.
+  On Windows, the game list loads from the running Steam client. On other systems, add your
+  Steam Web API key in **Settings** for the game list after a local sign-in.
 - For commands, open Command Prompt or PowerShell in the
   `%LOCALAPPDATA%\Programs\Steamhurst` folder and run `.\steamhurst.exe doctor --json`,
   `.\steamhurst.exe login`, and so on.

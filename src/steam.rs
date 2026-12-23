@@ -27,15 +27,18 @@ use crate::idle::{
     self, AppDrops, IdleEvent, IdleHistoryRecord, IdleMode, IdlePlan, IdleSchedule, IdleState,
     IdleStore, RunStatus,
 };
-use crate::library::{app_ids_from_package, collect_games, package_ids_from_licenses, LibraryGame};
+use crate::library::{
+    app_ids_from_package, collect_games, package_tokens_from_licenses, LibraryGame,
+};
 use crate::redact;
 use crate::session::Session;
 use crate::VERSION;
 
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
-const LICENSE_TIMEOUT: Duration = Duration::from_secs(25);
+const LICENSE_TIMEOUT: Duration = Duration::from_secs(5);
 const PICS_BATCH: usize = 100;
-const PICS_TIMEOUT: Duration = Duration::from_secs(30);
+const PICS_TIMEOUT: Duration = Duration::from_secs(15);
+const TOKEN_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Account details returned after a live Steam logon check.
 #[derive(Debug, Clone, Serialize)]
@@ -316,11 +319,7 @@ async fn log_on_raw(
     let response = client
         .log_on(LogOnDetails {
             refresh_token: Some(session.refresh_token.clone()),
-            account_name: if session.account_name.trim().is_empty() {
-                None
-            } else {
-                Some(session.account_name.clone())
-            },
+            account_name: None,
             ..Default::default()
         })
         .await?;
@@ -373,22 +372,22 @@ async fn wait_for_licenses(client: &mut SteamClient) -> Result<Vec<LicenseEntry>
 
 async fn collect_package_info(
     client: &mut SteamClient,
-    package_ids: &[u32],
+    packages: &[(u32, Option<u64>)],
 ) -> Result<Vec<PackageInfoData>> {
     let mut results: HashMap<u32, PackageInfoData> = HashMap::new();
-    for batch in package_ids.chunks(PICS_BATCH) {
+    for batch in packages.chunks(PICS_BATCH) {
         let requests: Vec<PackageInfoRequest> = batch
             .iter()
-            .map(|&package_id| PackageInfoRequest {
+            .map(|&(package_id, access_token)| PackageInfoRequest {
                 package_id,
-                access_token: None,
+                access_token,
             })
             .collect();
         client
             .get_product_info_with_tokens(Vec::new(), requests)
             .await
             .map_err(map_steam_error)?;
-        let batch_set: BTreeSet<u32> = batch.iter().copied().collect();
+        let batch_set: BTreeSet<u32> = batch.iter().map(|(id, _)| *id).collect();
         let mut covered: BTreeSet<u32> = BTreeSet::new();
         let mut any = false;
         let deadline = Instant::now() + PICS_TIMEOUT;
@@ -453,22 +452,22 @@ async fn collect_package_info(
 
 async fn collect_app_info(
     client: &mut SteamClient,
-    app_ids: &[u32],
+    apps: &[(u32, Option<u64>)],
 ) -> Result<HashMap<u32, AppInfoData>> {
     let mut results: HashMap<u32, AppInfoData> = HashMap::new();
-    for batch in app_ids.chunks(PICS_BATCH) {
+    for batch in apps.chunks(PICS_BATCH) {
         let requests: Vec<AppInfoRequest> = batch
             .iter()
-            .map(|&app_id| AppInfoRequest {
+            .map(|&(app_id, access_token)| AppInfoRequest {
                 app_id,
-                access_token: None,
+                access_token,
             })
             .collect();
         client
             .get_product_info_with_tokens(requests, Vec::new())
             .await
             .map_err(map_steam_error)?;
-        let batch_set: BTreeSet<u32> = batch.iter().copied().collect();
+        let batch_set: BTreeSet<u32> = batch.iter().map(|(id, _)| *id).collect();
         let mut covered: BTreeSet<u32> = BTreeSet::new();
         let mut any = false;
         let deadline = Instant::now() + PICS_TIMEOUT;
@@ -529,14 +528,76 @@ async fn collect_app_info(
     Ok(results)
 }
 
-/// Logs on, reads licenses and PICS product info, and returns owned games sorted by name.
-pub async fn fetch_library(session: &Session) -> Result<LibraryReport> {
-    let (mut client, response) = log_on(session).await?;
-    let steam_id = response.steam_id.steam_id64().to_string();
+/// Asks Steam for PICS access tokens for restricted apps or packages.
+async fn request_access_tokens(
+    client: &mut SteamClient,
+    app_ids: &[u32],
+    package_ids: &[u32],
+) -> Result<(HashMap<u32, u64>, HashMap<u32, u64>)> {
+    client
+        .get_access_tokens(app_ids.to_vec(), package_ids.to_vec())
+        .await
+        .map_err(map_steam_error)?;
+    let deadline = Instant::now() + TOKEN_TIMEOUT;
+    while Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match client
+            .poll_event_timeout(remaining.min(Duration::from_secs(3)))
+            .await
+            .map_err(map_steam_error)?
+        {
+            Some(SteamEvent::Apps(AppsEvent::AccessTokensResponse {
+                app_tokens,
+                package_tokens,
+                ..
+            })) => return Ok((app_tokens, package_tokens)),
+            Some(SteamEvent::Connection(ConnectionEvent::Disconnected {
+                will_reconnect: false,
+                ..
+            })) => {
+                return Err(SteamhurstError::Steam(
+                    "Steam closed the connection while reading access tokens.".to_string(),
+                ))
+            }
+            _ => {}
+        }
+    }
+    Err(SteamhurstError::Steam(
+        "Steam did not send access tokens in time.".to_string(),
+    ))
+}
 
-    let licenses = wait_for_licenses(&mut client).await?;
-    let package_ids = package_ids_from_licenses(&licenses);
-    let packages = collect_package_info(&mut client, &package_ids).await?;
+fn token_requests(ids: &[u32], tokens: &HashMap<u32, u64>) -> Vec<(u32, Option<u64>)> {
+    ids.iter()
+        .filter_map(|id| tokens.get(id).map(|token| (*id, Some(*token))))
+        .collect()
+}
+
+/// Reads owned games from the license list and PICS product info.
+async fn games_from_licenses(client: &mut SteamClient) -> Result<Vec<LibraryGame>> {
+    let licenses = wait_for_licenses(client).await?;
+    let requests = package_tokens_from_licenses(&licenses);
+    let mut packages = collect_package_info(client, &requests).await?;
+
+    let tokenless: Vec<u32> = packages
+        .iter()
+        .filter(|package| package.missing_token)
+        .map(|package| package.package_id)
+        .collect();
+    if !tokenless.is_empty() {
+        if let Ok((_, tokens)) = request_access_tokens(client, &[], &tokenless).await {
+            let retry = token_requests(&tokenless, &tokens);
+            if !retry.is_empty() {
+                if let Ok(more) = collect_package_info(client, &retry).await {
+                    for info in more {
+                        packages.retain(|package| package.package_id != info.package_id);
+                        packages.push(info);
+                    }
+                }
+            }
+        }
+    }
+
     let mut app_ids = BTreeSet::new();
     for package in &packages {
         for app_id in app_ids_from_package(package) {
@@ -544,8 +605,153 @@ pub async fn fetch_library(session: &Session) -> Result<LibraryReport> {
         }
     }
     let app_ids: Vec<u32> = app_ids.into_iter().collect();
-    let apps = collect_app_info(&mut client, &app_ids).await?;
+    if app_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let requests: Vec<(u32, Option<u64>)> = app_ids.iter().map(|&id| (id, None)).collect();
+    let mut apps = collect_app_info(client, &requests).await?;
+
+    let tokenless: Vec<u32> = apps
+        .values()
+        .filter(|app| app.missing_token)
+        .map(|app| app.app_id)
+        .collect();
+    if !tokenless.is_empty() {
+        if let Ok((tokens, _)) = request_access_tokens(client, &tokenless, &[]).await {
+            let retry = token_requests(&tokenless, &tokens);
+            if !retry.is_empty() {
+                if let Ok(more) = collect_app_info(client, &retry).await {
+                    apps.extend(more);
+                }
+            }
+        }
+    }
+    Ok(collect_games(&apps))
+}
+
+/// Reads owned games with the running Steam client on this PC (a keyless local helper).
+///
+/// The helper asks the Steam client which candidate app IDs are owned. PICS product info then
+/// gives names and keeps only games. When PICS fails, the owned apps keep a plain `App <id>`
+/// name.
+async fn games_from_local_client(
+    client: &mut SteamClient,
+) -> std::result::Result<Vec<LibraryGame>, String> {
+    let ids = crate::local_client::candidate_app_ids()?;
+    let owned = tokio::task::spawn_blocking(move || crate::local_client::owned_app_ids(&ids))
+        .await
+        .map_err(|error| format!("Steam client helper task failed: {error}"))??;
+    if owned.is_empty() {
+        return Err(
+            "The Steam client reports no owned games. Sign in to Steam, then try again."
+                .to_string(),
+        );
+    }
+    let requests: Vec<(u32, Option<u64>)> = owned.iter().map(|&id| (id, None)).collect();
+    let mut apps = match collect_app_info(client, &requests).await {
+        Ok(apps) => apps,
+        Err(_) => return Ok(games_from_local_names(&owned)),
+    };
+    let tokenless: Vec<u32> = apps
+        .values()
+        .filter(|app| app.missing_token)
+        .map(|app| app.app_id)
+        .collect();
+    if !tokenless.is_empty() {
+        if let Ok((tokens, _)) = request_access_tokens(client, &tokenless, &[]).await {
+            let retry = token_requests(&tokenless, &tokens);
+            if !retry.is_empty() {
+                if let Ok(more) = collect_app_info(client, &retry).await {
+                    apps.extend(more);
+                }
+            }
+        }
+    }
     let games = collect_games(&apps);
+    if games.is_empty() {
+        return Ok(games_from_local_names(&owned));
+    }
+    Ok(games)
+}
+
+/// Fallback game list: owned app IDs with a plain name.
+fn games_from_local_names(owned: &[u32]) -> Vec<LibraryGame> {
+    let mut games: Vec<LibraryGame> = owned
+        .iter()
+        .map(|&app_id| LibraryGame {
+            app_id,
+            name: format!("App {app_id}"),
+        })
+        .collect();
+    games.sort_by_key(|game| (game.name.to_lowercase(), game.app_id));
+    games
+}
+
+fn games_from_owned(owned: Vec<crate::drops::OwnedGameInfo>) -> Vec<LibraryGame> {
+    let mut games: Vec<LibraryGame> = owned
+        .into_iter()
+        .map(|game| LibraryGame {
+            app_id: game.app_id,
+            name: game.name.unwrap_or_else(|| format!("App {}", game.app_id)),
+        })
+        .collect();
+    games.sort_by(|left, right| {
+        left.name
+            .to_lowercase()
+            .cmp(&right.name.to_lowercase())
+            .then(left.app_id.cmp(&right.app_id))
+    });
+    games
+}
+
+/// Logs on and returns owned games sorted by name.
+///
+/// A local sign-in shares its token with the Steam client that runs on this PC. Steam does
+/// not send the license list to that second connection in most cases. The game list is read
+/// in this order, until one works:
+/// 1. the Steam Web API key, when one is saved;
+/// 2. the keyless local helper: asks the running Steam client which apps are owned (Windows);
+/// 3. the license list and PICS product info (a QR or password sign-in gets the license list).
+pub async fn fetch_library(session: &Session) -> Result<LibraryReport> {
+    let (mut client, response) = log_on(session).await?;
+    let steam_id = response.steam_id.steam_id64().to_string();
+
+    let mut games: Vec<LibraryGame> = Vec::new();
+    let mut api_error: Option<String> = None;
+    if let Some(key) = crate::drops::load_api_key() {
+        if !steam_id.is_empty() {
+            match crate::drops::fetch_owned_games(key.as_str(), &steam_id).await {
+                Ok(owned) if !owned.is_empty() => games = games_from_owned(owned),
+                Ok(_) => {}
+                Err(error) => api_error = Some(error.to_string()),
+            }
+        }
+    }
+    let mut local_error: Option<String> = None;
+    if games.is_empty() && crate::local_client::available() {
+        match games_from_local_client(&mut client).await {
+            Ok(found) if !found.is_empty() => games = found,
+            Ok(_) => {}
+            Err(error) => local_error = Some(error),
+        }
+    }
+    if games.is_empty() {
+        if let Err(license_error) = games_from_licenses(&mut client).await {
+            let _ = client.log_off().await;
+            let mut details = vec![license_error.to_string()];
+            if let Some(error) = local_error {
+                details.push(format!("Local Steam client helper: {error}"));
+            }
+            if let Some(error) = api_error {
+                details.push(error);
+            }
+            let message = format!(
+                "Steamhurst could not read your games. Start the Steam client and sign in on this PC (Windows), or add your Steam Web API key in Settings. {}",
+                details.join(" ")
+            );
+            return Err(SteamhurstError::Message(message));
+        }
+    }
     let _ = client.log_off().await;
 
     Ok(LibraryReport {
@@ -1011,7 +1217,7 @@ pub struct AchievementUnlockReport {
 }
 
 async fn fetch_app_name(client: &mut SteamClient, app_id: u32) -> Option<String> {
-    let apps = collect_app_info(client, &[app_id]).await.ok()?;
+    let apps = collect_app_info(client, &[(app_id, None)]).await.ok()?;
     apps.get(&app_id)
         .and_then(crate::library::game_from_app)
         .map(|game| game.name)

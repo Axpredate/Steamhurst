@@ -8,6 +8,7 @@ pub mod drops;
 pub mod error;
 pub mod idle;
 pub mod library;
+pub mod local_client;
 pub mod model;
 pub mod paths;
 pub mod policy;

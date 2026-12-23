@@ -1,6 +1,6 @@
 //! Pure helpers that turn Steam license and PICS data into a sorted game list.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::Serialize;
 use steam_client::utils::{BinaryKvValue, VdfValue};
@@ -13,15 +13,23 @@ pub struct LibraryGame {
     pub name: String,
 }
 
-/// Package IDs from the account license list, sorted and unique.
-pub fn package_ids_from_licenses(licenses: &[LicenseEntry]) -> Vec<u32> {
-    let mut ids = BTreeSet::new();
+/// Package IDs from the account license list with their access tokens, sorted and unique.
+///
+/// Steam hides some package details unless the request carries the token from the license.
+pub fn package_tokens_from_licenses(licenses: &[LicenseEntry]) -> Vec<(u32, Option<u64>)> {
+    let mut tokens: BTreeMap<u32, u64> = BTreeMap::new();
     for license in licenses {
         if license.package_id != 0 {
-            ids.insert(license.package_id);
+            let token = tokens.entry(license.package_id).or_insert(0);
+            if license.access_token != 0 {
+                *token = license.access_token;
+            }
         }
     }
-    ids.into_iter().collect()
+    tokens
+        .into_iter()
+        .map(|(id, token)| (id, (token != 0).then_some(token)))
+        .collect()
 }
 
 /// App IDs listed under `appids` in a PICS package description.

@@ -2,6 +2,32 @@
 
 All notable changes to Steamhurst are recorded here.
 
+## [0.2.2] - 2026-12-23
+
+### Fixed - game list after a local sign-in, and achievement calls that never returned
+
+- `achievements list` and `achievements unlock` now work. The Steam client library 0.2.0
+  waited for a reply that was only read inside `poll_event`, so the call never returned.
+  `steam-client-rs` is now a local copy in `vendor/steam-client-rs` with this fix; see
+  `vendor/steam-client-rs/PATCH.md`.
+
+- A local sign-in now loads the game list without a key on Windows. A keyless local helper
+  asks the running Steam client which apps are owned, then PICS gives the game names and
+  keeps only games. It needs the Steam client running and signed in on this PC. The helper
+  uses the Steam client library that Steam already has (`steamclient64.dll`) and the
+  account's cached package list (`appcache/packageinfo.vdf`) for candidate app IDs. It works
+  offline and does not touch the Steam client session.
+- With a Steam Web API key, `library`, the desktop window and `idle start` now read the owned
+  games from the Steam Web API. A local sign-in shares its token with the running Steam client,
+  and Steam does not send the license list to that second connection.
+- When the local helper cannot run, the game list falls back to the Steam Web API key. When
+  that is missing too, the message names the cause and asks to start Steam or add a key in
+  Settings.
+- The license list is now read with the package tokens from the licenses, and PICS access
+  tokens are requested for packages and apps that need them. This fixes an empty game list when
+  Steam does send the license list (QR sign-in).
+- The license list wait is now 5 seconds (was 25 seconds).
+
 ## [0.2.1] - 2026-12-22
 
 ### Added - sign in with the Steam account on this PC (Windows)
