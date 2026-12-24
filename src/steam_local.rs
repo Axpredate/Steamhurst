@@ -7,15 +7,18 @@
 //! picks the account in use (or the last used one), decrypts its token for this user only, and
 //! returns a normal [`Session`]. The token is never printed or logged.
 //!
+//! On Linux (including DroidDeck), `local.vdf` sits in the Steam folder and each token is
+//! AES-256 encrypted with the SHA-256 of the account name as the key.
+//!
 //! Other systems still use QR or password sign-in.
 
 use std::fs;
 use std::path::PathBuf;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use std::path::Path;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use zeroize::Zeroizing;
 
 use crate::error::{Result, SteamhurstError};
@@ -346,7 +349,7 @@ pub fn steam_running() -> bool {
     }
 }
 
-/// Signs in with the account in use on this PC (Windows only).
+/// Signs in with the account in use on this PC (Windows and Linux).
 pub fn login() -> Result<Session> {
     let accounts = accounts();
     if accounts.is_empty() {
@@ -369,23 +372,23 @@ pub fn login() -> Result<Session> {
     }))
 }
 
-/// Signs in as one account from the local Steam client (Windows only).
+/// Signs in as one account from the local Steam client (Windows and Linux).
 pub fn login_account(account: &LocalAccount) -> Result<Session> {
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = account;
         Err(SteamhurstError::Login(
-            "Sign-in from the Steam client is available on Windows only. Use QR sign-in."
+            "Sign-in from the Steam client is not available on this system. Use QR sign-in."
                 .to_string(),
         ))
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
-        login_account_windows(account)
+        login_account_saved(account)
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn local_vdf_path(root: Option<&Path>) -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
@@ -398,8 +401,8 @@ fn local_vdf_path(root: Option<&Path>) -> Option<PathBuf> {
     candidates.into_iter().find(|path| path.is_file())
 }
 
-#[cfg(windows)]
-fn login_account_windows(account: &LocalAccount) -> Result<Session> {
+#[cfg(any(windows, target_os = "linux"))]
+fn login_account_saved(account: &LocalAccount) -> Result<Session> {
     let root = steam_root();
     let local_vdf = local_vdf_path(root.as_deref()).ok_or_else(|| {
         SteamhurstError::Login(
@@ -459,6 +462,32 @@ fn login_account_windows(account: &LocalAccount) -> Result<Session> {
         "Could not read the saved Steam login for {}. Open Steam, sign in with 'Remember my password', then try again, or use QR sign-in.",
         account.account_name
     )))
+}
+
+/// Steam's Linux format: the first block is the IV (encrypted with AES-ECB), the rest is
+/// AES-256-CBC with PKCS#7 padding.
+#[cfg(target_os = "linux")]
+fn symmetric_decrypt(blob: &[u8], key: &[u8; 32]) -> Option<Vec<u8>> {
+    use aes::cipher::{block_padding::Pkcs7, BlockDecrypt, BlockDecryptMut, KeyInit, KeyIvInit};
+
+    if blob.len() < 32 || !blob.len().is_multiple_of(16) {
+        return None;
+    }
+    let (head, body) = blob.split_at(16);
+    let mut iv = aes::Block::clone_from_slice(head);
+    aes::Aes256::new(key.into()).decrypt_block(&mut iv);
+    cbc::Decryptor::<aes::Aes256>::new(key.into(), &iv)
+        .decrypt_padded_vec_mut::<Pkcs7>(body)
+        .ok()
+}
+
+#[cfg(target_os = "linux")]
+fn unprotect_token(blob: &[u8], account_name: &str) -> Option<Vec<u8>> {
+    use sha2::{Digest, Sha256};
+
+    [account_name.to_string(), account_name.to_ascii_lowercase()]
+        .iter()
+        .find_map(|name| symmetric_decrypt(blob, &Sha256::digest(name.as_bytes()).into()))
 }
 
 #[cfg(windows)]
@@ -616,6 +645,29 @@ mod windows {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_token_round_trip() {
+        use aes::cipher::{
+            block_padding::Pkcs7, BlockEncrypt, BlockEncryptMut, KeyInit, KeyIvInit,
+        };
+        use sha2::{Digest, Sha256};
+
+        let key: [u8; 32] = Sha256::digest(b"someone").into();
+        let iv = [7u8; 16];
+        let mut head = aes::Block::clone_from_slice(&iv);
+        aes::Aes256::new(&key.into()).encrypt_block(&mut head);
+        let mut blob = head.to_vec();
+        blob.extend(
+            cbc::Encryptor::<aes::Aes256>::new(&key.into(), &iv.into())
+                .encrypt_padded_vec_mut::<Pkcs7>(b"secret token"),
+        );
+        assert_eq!(
+            super::unprotect_token(&blob, "Someone").as_deref(),
+            Some(b"secret token".as_slice())
+        );
+    }
+
     use super::*;
 
     #[test]

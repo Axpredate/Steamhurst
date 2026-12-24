@@ -172,7 +172,7 @@ impl App {
             qr_rx: None,
             qr_url: None,
             qr_status: String::new(),
-            local_accounts: if cfg!(windows) {
+            local_accounts: if cfg!(any(windows, target_os = "linux")) {
                 steam_local::accounts()
             } else {
                 Vec::new()
@@ -219,7 +219,7 @@ impl App {
             None => {
                 self.session = None;
                 self.needs_passphrase = false;
-                self.login_notice = if cfg!(windows) {
+                self.login_notice = if cfg!(any(windows, target_os = "linux")) {
                     "No saved Steam login. Use your Steam account on this PC, or sign in with the Steam mobile app."
                         .to_string()
                 } else {
@@ -1906,8 +1906,8 @@ impl App {
                                     cancel = true;
                                 }
                             } else {
-                                let have_local = cfg!(windows) && !self.local_accounts.is_empty();
-                                if cfg!(windows) {
+                                let have_local = cfg!(any(windows, target_os = "linux")) && !self.local_accounts.is_empty();
+                                if cfg!(any(windows, target_os = "linux")) {
                                     ui.label(RichText::new("Use Steam on this PC").size(18.0).strong().color(TEXT));
                                     ui.add_space(6.0);
                                     if self.local_accounts.is_empty() {
@@ -2026,7 +2026,7 @@ impl App {
             self.save_pending_session(ctx);
         }
         if rescan_local {
-            self.local_accounts = if cfg!(windows) {
+            self.local_accounts = if cfg!(any(windows, target_os = "linux")) {
                 steam_local::accounts()
             } else {
                 Vec::new()
@@ -2287,13 +2287,13 @@ impl App {
                     self.needs_passphrase = false;
                     self.pending_session = None;
                     self.cancel_login();
-                    self.local_accounts = if cfg!(windows) {
+                    self.local_accounts = if cfg!(any(windows, target_os = "linux")) {
                         steam_local::accounts()
                     } else {
                         Vec::new()
                     };
                     self.page = Page::Home;
-                    self.login_notice = if cfg!(windows) {
+                    self.login_notice = if cfg!(any(windows, target_os = "linux")) {
                         "Signed out. Use your Steam account on this PC, or sign in with the Steam mobile app."
                             .to_string()
                     } else {
