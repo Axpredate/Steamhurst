@@ -40,6 +40,15 @@ cargo run -- --version
 
 The binary is `target/release/steamhurst` (`steamhurst.exe` on Windows).
 
+## DroidDeck and other proot environments
+
+AppImages need FUSE, which proot does not provide. Use the `linux-arm64.tar.gz` package and
+run `./steamhurst.sh`, or run the AppImage without FUSE:
+
+```sh
+APPIMAGE_EXTRACT_AND_RUN=1 ./steamhurst-linux-arm64.AppImage
+```
+
 ## Commands
 
 ```sh

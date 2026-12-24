@@ -4285,7 +4285,7 @@ dependencies = [
 
 [[package]]
 name = "steamhurst"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "argon2",
  "chacha20poly1305",

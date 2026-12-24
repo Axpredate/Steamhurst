@@ -66,6 +66,7 @@ jobs:
             mkdir -p "$dir"
             cp "target/$target/release/steamhurst" "$dir/steamhurst"
             cp README.md LICENSE SECURITY.md "$dir/"
+            install -m 755 packaging/steamhurst.sh "$dir/steamhurst.sh"
             tar -C dist -czf "dist/$name.tar.gz" "$name"
             rm -rf "$dir"
           }

@@ -89,7 +89,7 @@ pub fn run() -> std::result::Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1300.0, 840.0])
-            .with_min_inner_size([1000.0, 660.0])
+            .with_min_inner_size([800.0, 500.0])
             .with_title("Steamhurst"),
         ..Default::default()
     };

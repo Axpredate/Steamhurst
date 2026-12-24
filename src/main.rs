@@ -938,6 +938,22 @@ fn start_gui_from_explorer() -> bool {
     false
 }
 
+/// Returns true when started without a terminal inside a Linux desktop session (file manager
+/// or launcher), where printing help would look like nothing happened.
+#[cfg(all(target_os = "linux", feature = "ui"))]
+fn start_gui_from_desktop() -> bool {
+    use std::io::IsTerminal;
+    let has_display = ["DISPLAY", "WAYLAND_DISPLAY"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()));
+    has_display && !io::stdin().is_terminal() && !io::stdout().is_terminal()
+}
+
+#[cfg(not(all(target_os = "linux", feature = "ui")))]
+fn start_gui_from_desktop() -> bool {
+    false
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -947,6 +963,8 @@ async fn main() -> ExitCode {
         None => {
             if start_gui_from_explorer() {
                 from_explorer = true;
+                Commands::Gui
+            } else if start_gui_from_desktop() {
                 Commands::Gui
             } else {
                 let mut command = Cli::command();
