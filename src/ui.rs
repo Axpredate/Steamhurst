@@ -602,10 +602,7 @@ impl App {
                         use std::io::Write as _;
                         stdin.write_all(&payload)
                     }
-                    None => Err(std::io::Error::new(
-                        std::io::ErrorKind::Other,
-                        "the idle process has no input pipe",
-                    )),
+                    None => Err(std::io::Error::other("the idle process has no input pipe")),
                 };
                 {
                     use zeroize::Zeroize as _;
