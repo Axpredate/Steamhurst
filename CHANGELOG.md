@@ -2,6 +2,20 @@
 
 All notable changes to Steamhurst are recorded here.
 
+## [0.2.6] - 2026-12-26
+
+### Fixed - game covers on newer Steam, and idling from the window with a vault login
+
+- Game covers, hero images and logos now load from the Steam cache layouts that newer
+  Steam clients use: `<appid>/<name>` and `<appid>/<hash>/<name>` under
+  `appcache/librarycache`. The older flat `<appid>_<name>` files still work. This fixes the
+  missing game pictures on DroidDeck, where Steam uses the per-app folders.
+- Start and Stop in the window now pass the unlocked login to the idle child process on its
+  input. Before, the child tried to read the vault passphrase from a closed input and
+  exited at once, so idling did nothing when the login was in an encrypted vault.
+- The window now keeps the idle child error output in `idle_child.log` in the data folder
+  and shows the last line in the status bar when idling stops with an error.
+
 ## [0.2.5] - 2026-12-26
 
 ### Fixed - vault passphrase field takes keyboard focus at once

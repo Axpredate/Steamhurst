@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser, Subcommand};
@@ -269,6 +269,19 @@ fn save_session(
 }
 
 fn load_session(store: &VaultStore) -> Result<steamhurst::session::Session> {
+    if std::env::var_os(steamhurst::session::SESSION_STDIN_ENV).is_some_and(|value| value == "1") {
+        let mut text = Zeroizing::new(String::new());
+        io::stdin().read_to_string(&mut text).map_err(|error| {
+            SteamhurstError::Vault(format!(
+                "could not read the session from the desktop window: {error}"
+            ))
+        })?;
+        let session: steamhurst::session::Session = serde_json::from_str(&text).map_err(|_| {
+            SteamhurstError::Vault("the desktop window sent an invalid session".to_string())
+        })?;
+        session.validate()?;
+        return Ok(session);
+    }
     match store.backend() {
         None => Err(SteamhurstError::NotLoggedIn),
         Some(Backend::Keyring) => store.load_keyring(),

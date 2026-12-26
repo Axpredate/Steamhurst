@@ -4285,7 +4285,7 @@ dependencies = [
 
 [[package]]
 name = "steamhurst"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "aes 0.8.4",
  "argon2",

@@ -1,10 +1,14 @@
 //! Extracts game art (hero wallpaper, cover and logo) from the local Steam installation.
 //!
-//! Steam stores library images in `appcache/librarycache` as
-//! `<appid>_library_hero.jpg`, `<appid>_library_600x900.jpg` and `<appid>_logo.png`.
-//! Steamhurst copies the files it finds into `data/artwork` so the UI and the
-//! `artwork` command can use them without touching the Steam folder again. No network
-//! download is done here; if Steam has not cached the images, the game shows a plain card.
+//! Steam stores library images in `appcache/librarycache`. Newer Steam clients use
+//! per-app folders: `<appid>/library_hero.jpg`, `<appid>/library_600x900.jpg`,
+//! `<appid>/logo.png`, or the same names one content-hash folder deeper
+//! (`<appid>/<hash>/library_600x900.jpg`). Older clients use flat names such as
+//! `<appid>_library_hero.jpg` and `<appid>_library_600x900.jpg` directly in `librarycache`.
+//! Steamhurst reads all of these layouts, copies the files it finds into `data/artwork`
+//! so the UI and the `artwork` command can use them without touching the Steam folder
+//! again. No network download is done here; if Steam has not cached the images, the game
+//! shows a plain card.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,16 +21,24 @@ use crate::error::Result;
 pub const STEAM_DIR_ENV: &str = "STEAMHURST_STEAM_DIR";
 
 const HERO_NAMES: &[&str] = &[
-    "_library_hero.jpg",
-    "_library_hero.png",
-    "_library_hero_blur.jpg",
+    "library_hero.jpg",
+    "library_hero.png",
+    "library_hero_blur.jpg",
+    "library_hero_blur.png",
 ];
 const COVER_NAMES: &[&str] = &[
-    "_library_600x900.jpg",
-    "_library_600x900.png",
-    "_header.jpg",
+    "library_600x900_2x.jpg",
+    "library_600x900_2x.png",
+    "library_600x900.jpg",
+    "library_600x900.png",
+    "library_capsule.jpg",
+    "library_capsule.png",
+    "library_header.jpg",
+    "library_header.png",
+    "header.jpg",
+    "header.png",
 ];
-const LOGO_NAMES: &[&str] = &["_logo.png", "_logo.jpg"];
+const LOGO_NAMES: &[&str] = &["logo.png", "logo.jpg"];
 
 /// Paths of extracted art for one game. Missing kinds are `None`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -101,14 +113,15 @@ impl ArtworkStore {
         }
 
         for dir in &dirs {
+            let nested = self.nested_dirs(dir, app_id);
             if artwork.hero.is_none() {
-                artwork.hero = self.copy_first(dir, app_id, HERO_NAMES, "hero");
+                artwork.hero = self.copy_named(dir, &nested, app_id, HERO_NAMES, "hero");
             }
             if artwork.cover.is_none() {
-                artwork.cover = self.copy_first(dir, app_id, COVER_NAMES, "cover");
+                artwork.cover = self.copy_named(dir, &nested, app_id, COVER_NAMES, "cover");
             }
             if artwork.logo.is_none() {
-                artwork.logo = self.copy_first(dir, app_id, LOGO_NAMES, "logo");
+                artwork.logo = self.copy_named(dir, &nested, app_id, LOGO_NAMES, "logo");
             }
             if !artwork.is_empty() {
                 artwork.source = Some(dir.clone());
@@ -141,32 +154,69 @@ impl ArtworkStore {
         None
     }
 
-    fn copy_first(
+    /// Per-app artwork folder and its content-hash subfolders, newest first.
+    fn nested_dirs(&self, dir: &Path, app_id: u32) -> Vec<PathBuf> {
+        let app_dir = dir.join(app_id.to_string());
+        if !app_dir.is_dir() {
+            return Vec::new();
+        }
+        let mut hashed: Vec<(std::time::SystemTime, PathBuf)> = fs::read_dir(&app_dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.path().is_dir())
+            .filter_map(|entry| {
+                let modified = entry.metadata().ok()?.modified().ok()?;
+                Some((modified, entry.path()))
+            })
+            .collect();
+        hashed.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+        let mut dirs = vec![app_dir];
+        dirs.extend(hashed.into_iter().map(|(_, path)| path));
+        dirs
+    }
+
+    /// Finds one art file in the per-app folders first, then in the older flat layout.
+    fn copy_named(
         &self,
-        dir: &Path,
+        cache_dir: &Path,
+        nested_dirs: &[PathBuf],
         app_id: u32,
-        suffixes: &[&str],
+        names: &[&str],
         kind: &str,
     ) -> Option<PathBuf> {
-        for suffix in suffixes {
-            let source = dir.join(format!("{app_id}{suffix}"));
-            if !source.is_file() {
-                continue;
+        for dir in nested_dirs {
+            for name in names {
+                if let Some(path) = self.copy_file(&dir.join(name), app_id, kind) {
+                    return Some(path);
+                }
             }
-            let ext = source
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .unwrap_or("jpg");
-            let destination = self.data_dir.join(format!("{app_id}_{kind}.{ext}"));
-            if fs::create_dir_all(&self.data_dir).is_err() {
-                return Some(source);
+        }
+        for name in names {
+            let flat = cache_dir.join(format!("{app_id}_{name}"));
+            if let Some(path) = self.copy_file(&flat, app_id, kind) {
+                return Some(path);
             }
-            if fs::copy(&source, &destination).is_ok() {
-                return Some(destination);
-            }
-            return Some(source);
         }
         None
+    }
+
+    fn copy_file(&self, source: &Path, app_id: u32, kind: &str) -> Option<PathBuf> {
+        if !source.is_file() {
+            return None;
+        }
+        let ext = source
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or("jpg");
+        let destination = self.data_dir.join(format!("{app_id}_{kind}.{ext}"));
+        if fs::create_dir_all(&self.data_dir).is_err() {
+            return Some(source.to_path_buf());
+        }
+        if fs::copy(source, &destination).is_ok() {
+            return Some(destination);
+        }
+        Some(source.to_path_buf())
     }
 }
 
@@ -373,6 +423,51 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&data);
         let _ = fs::remove_dir_all(&empty);
+    }
+
+    #[test]
+    fn extracts_art_from_per_app_and_hash_folders() {
+        let root = test_dir("nested");
+        let cache = root.join("appcache").join("librarycache");
+        let hash = cache
+            .join("3768760")
+            .join("1159a696d257cbeb3f4479be3466cfba2ae938a0");
+        fs::create_dir_all(&hash).unwrap();
+        fs::write(hash.join("library_600x900.jpg"), b"nested-cover").unwrap();
+        fs::write(hash.join("library_hero.jpg"), b"nested-hero").unwrap();
+        fs::write(hash.join("logo.png"), b"nested-logo").unwrap();
+        let app_dir = cache.join("620");
+        fs::create_dir_all(&app_dir).unwrap();
+        fs::write(app_dir.join("library_capsule.jpg"), b"app-cover").unwrap();
+        fs::write(cache.join("440_header.jpg"), b"flat-header").unwrap();
+
+        let data = test_dir("nested-data");
+        let store = ArtworkStore::with_roots(vec![root.clone()], data.join("artwork"));
+        let art = store.extract(3768760).unwrap();
+        assert_eq!(art.hero.expect("hero"), {
+            let path = data.join("artwork").join("3768760_hero.jpg");
+            assert_eq!(fs::read(&path).unwrap(), b"nested-hero");
+            path
+        });
+        assert_eq!(
+            fs::read(art.cover.expect("cover")).unwrap(),
+            b"nested-cover"
+        );
+        assert_eq!(fs::read(art.logo.expect("logo")).unwrap(), b"nested-logo");
+
+        let capsule = store.extract(620).unwrap();
+        assert_eq!(
+            fs::read(capsule.cover.expect("capsule cover")).unwrap(),
+            b"app-cover"
+        );
+
+        let flat = store.extract(440).unwrap();
+        assert_eq!(
+            fs::read(flat.cover.expect("flat cover")).unwrap(),
+            b"flat-header"
+        );
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&data);
     }
 
     #[test]

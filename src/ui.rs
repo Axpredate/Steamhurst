@@ -23,7 +23,7 @@ use crate::idle::{self, IdleMode, IdleState, IdleStore};
 use crate::model::{Game, REFUND_PLAYTIME_MINUTES};
 use crate::paths;
 use crate::policy;
-use crate::session::Session;
+use crate::session::{Session, SESSION_STDIN_ENV};
 use crate::steam;
 use crate::steam_local;
 use crate::vault::{Backend, VaultStore};
@@ -40,6 +40,7 @@ const TEXT: Color32 = Color32::from_rgb(232, 238, 248);
 const MUTED: Color32 = Color32::from_rgb(148, 163, 184);
 const BORDER: Color32 = Color32::from_rgb(38, 49, 74);
 const MAX_COVER_TEXTURES: usize = 120;
+const IDLE_LOG_FILE: &str = "idle_child.log";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -501,8 +502,19 @@ impl App {
 
     fn poll_idle(&mut self, ctx: &egui::Context) {
         if let Some(child) = self.child.as_mut() {
-            if let Ok(Some(_)) = child.try_wait() {
-                self.child = None;
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    self.child = None;
+                    if !status.success() {
+                        let tail = self.idle_log_tail();
+                        self.status = format!("Idling stopped: {tail}");
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    self.child = None;
+                    self.status = format!("Could not check the idle process: {error}");
+                }
             }
         }
         if self.last_poll.elapsed() >= Duration::from_millis(700) {
@@ -519,6 +531,17 @@ impl App {
         }
     }
 
+    fn idle_log_tail(&self) -> String {
+        let text = fs::read_to_string(self.data_dir.join(IDLE_LOG_FILE)).unwrap_or_default();
+        let last = text
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or("the idle process exited early");
+        truncate(&crate::redact::redact(last), 120)
+    }
+
     fn start_idle(&mut self) {
         let apps: Vec<u32> = self
             .games
@@ -530,6 +553,14 @@ impl App {
             self.status = "Select at least one game first.".to_string();
             return;
         }
+        let Some(session) = self.session.clone() else {
+            self.status = "Sign in before idling.".to_string();
+            return;
+        };
+        let Ok(mut payload) = serde_json::to_vec(&session) else {
+            self.status = "Could not prepare the saved login for idling.".to_string();
+            return;
+        };
         let Ok(exe) = std::env::current_exe() else {
             self.status = "Could not find the steamhurst program.".to_string();
             return;
@@ -551,12 +582,41 @@ impl App {
                 command.arg("--duration-minutes").arg(minutes.to_string());
             }
         }
+        // Pass the unlocked session on stdin so the child does not ask for the vault
+        // passphrase again. Keep its error output in a log file for the window status.
+        let log = fs::create_dir_all(&self.data_dir)
+            .ok()
+            .and_then(|_| fs::File::create(self.data_dir.join(IDLE_LOG_FILE)).ok());
         command
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .env(SESSION_STDIN_ENV, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null());
+        match log {
+            Some(file) => command.stderr(Stdio::from(file)),
+            None => command.stderr(Stdio::null()),
+        };
         match command.spawn() {
-            Ok(child) => {
+            Ok(mut child) => {
+                let sent = match child.stdin.take() {
+                    Some(mut stdin) => {
+                        use std::io::Write as _;
+                        stdin.write_all(&payload)
+                    }
+                    None => Err(std::io::Error::new(
+                        std::io::ErrorKind::Other,
+                        "the idle process has no input pipe",
+                    )),
+                };
+                {
+                    use zeroize::Zeroize as _;
+                    payload.zeroize();
+                }
+                if let Err(error) = sent {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    self.status = format!("Could not start idling: {error}");
+                    return;
+                }
                 self.child = Some(child);
                 self.status = format!("Started idling {} game(s).", apps.len());
                 self.last_poll = Instant::now() - Duration::from_secs(5);

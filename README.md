@@ -174,17 +174,21 @@ has three pages in a left sidebar:
   library refreshes on its own.
 
 The UI starts idling as the normal `steamhurst idle start --explicit` child process, so state,
-stop and history stay in one place. Closing the window does not stop a running session; use
-Stop or `steamhurst idle stop`. The desktop app was compile-checked and tested offline only;
+stop and history stay in one place. The window passes its unlocked login to the child on its
+input, so a login in the encrypted vault does not ask for the passphrase again. Closing the
+window does not stop a running session; use Stop or `steamhurst idle stop`. The desktop app was compile-checked and tested offline only;
 interactive use and the look need a manual check on a real screen.
 
 ### Steam artwork
 
 `steamhurst artwork <APP_ID>` finds Steam in the `STEAMHURST_STEAM_DIR` override, the normal
 OS install folder, and `steamapps/libraryfolders.vdf` library folders. It looks in
-`appcache/librarycache` for `<appid>_library_hero.*`, `<appid>_library_600x900.*` and
-`<appid>_logo.*`, and copies them to the data folder. It never downloads art from the network.
-If Steam has not cached the images yet, start Steam and open the game page once, then retry.
+`appcache/librarycache` for the art files Steam caches there. It reads the newer per-app
+layout (`<appid>/<name>` and `<appid>/<hash>/<name>`, for example
+`<appid>/<hash>/library_600x900.jpg`, `library_hero.jpg` and `logo.png`) and the older flat
+layout (`<appid>_library_600x900.jpg`, `<appid>_library_hero.jpg`, `<appid>_logo.png`).
+The files are copied to the data folder. It never downloads art from the network. If Steam
+has not cached the images yet, start Steam and open the game page once, then retry.
 
 ### Extending beyond Steam
 

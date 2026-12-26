@@ -122,10 +122,14 @@
   pure Rust with no webview, Tauri or bundled runtime. `--no-default-features` builds a small
   CLI-only binary. Linux uses X11 (through dlopen); Wayland desktops normally provide XWayland.
 - **Artwork:** `artwork.rs` reads the local Steam folder (`STEAMHURST_STEAM_DIR`, OS defaults
-  and `libraryfolders.vdf`) and copies `<appid>_library_hero.*`, `<appid>_library_600x900.*`
-  and `<appid>_logo.*` from `appcache/librarycache` into `data/artwork`. No art downloads.
+  and `libraryfolders.vdf`) and copies hero, cover and logo images from `appcache/librarycache`
+  into `data/artwork`. It reads both the older flat names (`<appid>_library_hero.*`,
+  `<appid>_library_600x900.*`, `<appid>_logo.*`) and the newer per-app folders
+  (`<appid>/<name>` and `<appid>/<content hash>/<name>`). No art downloads.
 - **Idling:** The UI spawns the normal `steamhurst idle start --explicit` child process and
-  reads `idle_state.json`. Closing the window leaves a running session alone.
+  reads `idle_state.json`. The UI sends the unlocked session JSON on the child's stdin with
+  `STEAMHURST_SESSION_STDIN=1`, so an encrypted vault does not prompt again. Child stderr goes
+  to `idle_child.log` in the data folder. Closing the window leaves a running session alone.
 
 ## TD-013 - Safety fail-safes and the provider boundary
 

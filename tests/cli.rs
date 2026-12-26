@@ -307,6 +307,33 @@ fn artwork_without_steam_cache_is_clean() {
 }
 
 #[test]
+fn idle_start_reads_the_session_from_stdin_when_the_window_asks() {
+    let root = test_root("idle-stdin");
+    let mut child = isolated_bin(&root)
+        .args(["idle", "start", "--app", "440", "--explicit"])
+        .env(steamhurst::session::SESSION_STDIN_ENV, "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn idle start");
+    {
+        use std::io::Write;
+        let stdin = child.stdin.as_mut().expect("stdin pipe");
+        stdin
+            .write_all(
+                br#"{"version":1,"account_name":"a","steam_id":"1","refresh_token":" ","saved_at":0}"#,
+            )
+            .expect("write session");
+    }
+    let output = child.wait_with_output().expect("wait idle start");
+    assert!(!output.status.success());
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(text.contains("empty refresh token"), "stderr: {text}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn idle_start_explicit_flag_is_accepted_by_the_parser() {
     let root = test_root("idle-explicit");
     let output = isolated_bin(&root)
