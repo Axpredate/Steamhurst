@@ -113,6 +113,7 @@ struct App {
     login_notice: String,
     needs_passphrase: bool,
     passphrase: String,
+    focus_vault_field: bool,
     qr_rx: Option<Receiver<LoginMessage>>,
     qr_url: Option<String>,
     qr_status: String,
@@ -169,6 +170,7 @@ impl App {
             login_notice: String::new(),
             needs_passphrase: false,
             passphrase: String::new(),
+            focus_vault_field: false,
             qr_rx: None,
             qr_url: None,
             qr_status: String::new(),
@@ -239,6 +241,7 @@ impl App {
             Some(Backend::EncryptedFile) => {
                 self.session = None;
                 self.needs_passphrase = true;
+                self.focus_vault_field = true;
                 self.login_notice =
                     "This login is in an encrypted vault. Enter the vault passphrase to unlock it."
                         .to_string();
@@ -257,6 +260,7 @@ impl App {
             }
             Err(error) => {
                 self.login_notice = error.to_string();
+                self.focus_vault_field = true;
             }
         }
     }
@@ -350,6 +354,7 @@ impl App {
             }
             Ok(false) => {
                 self.pending_session = Some(session);
+                self.focus_vault_field = true;
                 self.save_notice =
                     "The OS keyring is not available. Set a vault passphrase to save this login on this computer."
                         .to_string();
@@ -367,10 +372,12 @@ impl App {
         let pass = self.new_passphrase.clone();
         if pass.chars().count() < 8 {
             self.save_notice = "Passphrase must have at least 8 characters.".to_string();
+            self.focus_vault_field = true;
             return;
         }
         if pass != self.new_passphrase_repeat {
             self.save_notice = "Passphrases do not match.".to_string();
+            self.focus_vault_field = true;
             return;
         }
         let store = VaultStore::new(self.data_dir.clone());
@@ -1818,21 +1825,33 @@ impl App {
                                 ui.add_space(6.0);
                                 ui.label(RichText::new(&self.save_notice).size(12.0).color(WARN));
                                 ui.add_space(8.0);
-                                ui.add(
+                                                let first = ui.add(
                                     egui::TextEdit::singleline(&mut self.new_passphrase)
                                         .password(true)
                                         .hint_text("New vault passphrase (at least 8 characters)")
                                         .desired_width(320.0),
                                 );
                                 ui.add_space(6.0);
-                                ui.add(
+                                let repeat = ui.add(
                                     egui::TextEdit::singleline(&mut self.new_passphrase_repeat)
                                         .password(true)
                                         .hint_text("Repeat passphrase")
                                         .desired_width(320.0),
                                 );
+                                if self.focus_vault_field {
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                                    first.request_focus();
+                                    self.focus_vault_field = false;
+                                } else if first.lost_focus()
+                                    && ui.input(|input| input.key_pressed(egui::Key::Enter))
+                                {
+                                    repeat.request_focus();
+                                }
+                                let repeat_enter = repeat.lost_focus()
+                                    && ui.input(|input| input.key_pressed(egui::Key::Enter));
                                 ui.add_space(10.0);
-                                if ui
+                                if repeat_enter
+                                    || ui
                                     .add(
                                         egui::Button::new(RichText::new("Save login").color(Color32::from_rgb(8, 20, 20)))
                                             .fill(ACCENT)
@@ -1857,6 +1876,11 @@ impl App {
                                         .hint_text("Vault passphrase")
                                         .desired_width(320.0),
                                 );
+                                if self.focus_vault_field {
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                                    field.request_focus();
+                                    self.focus_vault_field = false;
+                                }
                                 let enter = field.lost_focus()
                                     && ui.input(|input| input.key_pressed(egui::Key::Enter));
                                 if enter

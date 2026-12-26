@@ -2,6 +2,16 @@
 
 All notable changes to Steamhurst are recorded here.
 
+## [0.2.5] - 2026-12-26
+
+### Fixed - vault passphrase field takes keyboard focus at once
+
+- The new-vault and unlock passphrase fields now take keyboard focus as soon as they
+  appear, and ask the window for focus. Typing works without clicking the field first,
+  including on DroidDeck where a sign-in without an OS keyring asks for a vault passphrase.
+- Enter in the new passphrase field moves to the repeat field; Enter in the repeat field
+  saves the login. A failed unlock or save puts focus back on the field.
+
 ## [0.2.2] - 2026-12-23
 
 ### Fixed - game list after a local sign-in, and achievement calls that never returned
