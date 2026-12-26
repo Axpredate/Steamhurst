@@ -1,24 +1,18 @@
-//! Local token storage. Uses the OS keyring when it works, and an encrypted file with a
-//! passphrase when the keyring is missing or when the user asks for the file vault.
+//! Local Steam login storage. Uses the OS keyring when it works, and a private file
+//! readable only by the current user when the keyring is missing.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use argon2::Argon2;
-use chacha20poly1305::aead::{Aead, Generate, KeyInit};
-use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
-use zeroize::Zeroize;
 
 use crate::error::{Result, SteamhurstError};
 use crate::session::Session;
 
-const MAGIC: &[u8; 4] = b"SHV1";
-const SALT_LEN: usize = 16;
-const NONCE_LEN: usize = 24;
-const VAULT_FILE: &str = "vault.bin";
-const METADATA_FILE: &str = "session.json";
+/// Old encrypted vault file. It is no longer read and is removed on the next save or logout.
+const LEGACY_VAULT_FILE: &str = "vault.bin";
+const SESSION_FILE: &str = "session.json";
 const KEYRING_SERVICE: &str = "Steamhurst";
 const KEYRING_USER: &str = "steam-session";
 
@@ -26,74 +20,21 @@ const KEYRING_USER: &str = "steam-session";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
     Keyring,
-    EncryptedFile,
+    File,
 }
 
+/// Contents of `session.json`. Keyring mode stores only the backend and account labels;
+/// file mode also stores the session with the token. Both are written with user-only
+/// permissions where the OS supports them.
 #[derive(Debug, Serialize, Deserialize)]
-struct SessionMetadata {
+struct SessionRecord {
     backend: String,
-    account_name: String,
-    steam_id: String,
-}
-
-/// Encrypts plaintext with Argon2id and XChaCha20-Poly1305.
-/// Output layout: `SHV1` magic, 16-byte salt, 24-byte nonce, ciphertext with tag.
-pub fn encrypt_bytes(plaintext: &[u8], passphrase: &str) -> Result<Vec<u8>> {
-    if passphrase.chars().count() < 8 {
-        return Err(SteamhurstError::Vault(
-            "passphrase must have at least 8 characters".to_string(),
-        ));
-    }
-    let mut salt = [0u8; SALT_LEN];
-    getrandom::fill(&mut salt)
-        .map_err(|error| SteamhurstError::Vault(format!("random salt failed: {error}")))?;
-    let mut key = [0u8; 32];
-    Argon2::default()
-        .hash_password_into(passphrase.as_bytes(), &salt, &mut key)
-        .map_err(|error| SteamhurstError::Vault(format!("key derivation failed: {error}")))?;
-    let cipher = XChaCha20Poly1305::new_from_slice(&key)
-        .map_err(|_| SteamhurstError::Vault("key setup failed".to_string()))?;
-    key.zeroize();
-    let nonce = XNonce::generate();
-    let ciphertext = cipher
-        .encrypt(&nonce, plaintext)
-        .map_err(|_| SteamhurstError::Vault("encryption failed".to_string()))?;
-    let mut output = Vec::with_capacity(MAGIC.len() + SALT_LEN + NONCE_LEN + ciphertext.len());
-    output.extend_from_slice(MAGIC);
-    output.extend_from_slice(&salt);
-    output.extend_from_slice(&nonce);
-    output.extend_from_slice(&ciphertext);
-    Ok(output)
-}
-
-/// Decrypts a blob made by [`encrypt_bytes`]. A wrong passphrase and a damaged file give the
-/// same error so the message does not reveal which one failed.
-pub fn decrypt_bytes(blob: &[u8], passphrase: &str) -> Result<Vec<u8>> {
-    let header = MAGIC.len() + SALT_LEN + NONCE_LEN;
-    if blob.len() < header + 16 || &blob[..MAGIC.len()] != MAGIC {
-        return Err(SteamhurstError::Vault(
-            "could not unlock vault (wrong passphrase or damaged file)".to_string(),
-        ));
-    }
-    let salt = &blob[MAGIC.len()..MAGIC.len() + SALT_LEN];
-    let nonce = XNonce::try_from(&blob[MAGIC.len() + SALT_LEN..header]).map_err(|_| {
-        SteamhurstError::Vault(
-            "could not unlock vault (wrong passphrase or damaged file)".to_string(),
-        )
-    })?;
-    let ciphertext = &blob[header..];
-    let mut key = [0u8; 32];
-    Argon2::default()
-        .hash_password_into(passphrase.as_bytes(), salt, &mut key)
-        .map_err(|error| SteamhurstError::Vault(format!("key derivation failed: {error}")))?;
-    let cipher = XChaCha20Poly1305::new_from_slice(&key)
-        .map_err(|_| SteamhurstError::Vault("key setup failed".to_string()))?;
-    key.zeroize();
-    cipher.decrypt(&nonce, ciphertext).map_err(|_| {
-        SteamhurstError::Vault(
-            "could not unlock vault (wrong passphrase or damaged file)".to_string(),
-        )
-    })
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    account_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    steam_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session: Option<Session>,
 }
 
 /// Reads and writes the saved session in the data folder.
@@ -117,24 +58,27 @@ impl VaultStore {
         self
     }
 
+    /// Path of the old passphrase vault file, kept only so it can be removed.
     pub fn vault_path(&self) -> PathBuf {
-        self.data_dir.join(VAULT_FILE)
+        self.data_dir.join(LEGACY_VAULT_FILE)
     }
 
-    fn metadata_path(&self) -> PathBuf {
-        self.data_dir.join(METADATA_FILE)
+    /// Path of the saved login file.
+    pub fn session_path(&self) -> PathBuf {
+        self.data_dir.join(SESSION_FILE)
+    }
+
+    fn read_record(&self) -> Option<SessionRecord> {
+        let bytes = fs::read(self.session_path()).ok()?;
+        serde_json::from_slice(&bytes).ok()
     }
 
     pub fn backend(&self) -> Option<Backend> {
-        if self.vault_path().is_file() {
-            return Some(Backend::EncryptedFile);
-        }
-        let bytes = fs::read(self.metadata_path()).ok()?;
-        let metadata: SessionMetadata = serde_json::from_slice(&bytes).ok()?;
-        if metadata.backend == "keyring" {
-            Some(Backend::Keyring)
-        } else {
-            None
+        let record = self.read_record()?;
+        match record.backend.as_str() {
+            "keyring" => Some(Backend::Keyring),
+            "file" if record.session.is_some() => Some(Backend::File),
+            _ => None,
         }
     }
 
@@ -152,27 +96,29 @@ impl VaultStore {
             return Ok(false);
         }
         self.ensure_dir()?;
-        let metadata = SessionMetadata {
+        let record = SessionRecord {
             backend: "keyring".to_string(),
-            account_name: session.account_name.clone(),
-            steam_id: session.steam_id.clone(),
+            account_name: Some(session.account_name.clone()),
+            steam_id: Some(session.steam_id.clone()),
+            session: None,
         };
-        write_private_file(
-            &self.metadata_path(),
-            &serde_json::to_vec_pretty(&metadata)?,
-        )?;
+        write_atomic_private(&self.session_path(), &serde_json::to_vec_pretty(&record)?)?;
         let _ = fs::remove_file(self.vault_path());
         Ok(true)
     }
 
-    /// Encrypts the session with the passphrase and writes the vault file.
-    pub fn save_encrypted(&self, session: &Session, passphrase: &str) -> Result<()> {
+    /// Saves the session in a user-only file. Used when the OS keyring is not available.
+    pub fn save_file(&self, session: &Session) -> Result<()> {
         session.validate()?;
-        let json = serde_json::to_vec(session)?;
-        let blob = encrypt_bytes(&json, passphrase)?;
         self.ensure_dir()?;
-        write_atomic_private(&self.vault_path(), &blob)?;
-        let _ = fs::remove_file(self.metadata_path());
+        let record = SessionRecord {
+            backend: "file".to_string(),
+            account_name: Some(session.account_name.clone()),
+            steam_id: Some(session.steam_id.clone()),
+            session: Some(session.clone()),
+        };
+        write_atomic_private(&self.session_path(), &serde_json::to_vec_pretty(&record)?)?;
+        let _ = fs::remove_file(self.vault_path());
         if self.keyring_enabled {
             if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER) {
                 let _ = entry.delete_credential();
@@ -181,11 +127,32 @@ impl VaultStore {
         Ok(())
     }
 
-    pub fn load_encrypted(&self, passphrase: &str) -> Result<Session> {
-        let blob = fs::read(self.vault_path())?;
-        let plaintext = decrypt_bytes(&blob, passphrase)?;
-        let session: Session = serde_json::from_slice(&plaintext).map_err(|_| {
-            SteamhurstError::Vault("could not read the decrypted session".to_string())
+    /// Saves in the OS keyring when it works, otherwise in a private file.
+    pub fn save_best(&self, session: &Session) -> Result<Backend> {
+        if self.save_keyring(session)? {
+            Ok(Backend::Keyring)
+        } else {
+            self.save_file(session)?;
+            Ok(Backend::File)
+        }
+    }
+
+    /// Loads the saved session from whichever storage holds it. `Ok(None)` means no login
+    /// is saved on this computer.
+    pub fn load_saved(&self) -> Result<Option<Session>> {
+        match self.backend() {
+            None => Ok(None),
+            Some(Backend::Keyring) => self.load_keyring().map(Some),
+            Some(Backend::File) => self.load_file().map(Some),
+        }
+    }
+
+    pub fn load_file(&self) -> Result<Session> {
+        let bytes = fs::read(self.session_path())?;
+        let record: SessionRecord = serde_json::from_slice(&bytes)
+            .map_err(|_| SteamhurstError::Vault("the saved login file is damaged".to_string()))?;
+        let session = record.session.ok_or_else(|| {
+            SteamhurstError::Vault("the saved login file has no session".to_string())
         })?;
         session.validate()?;
         Ok(session)
@@ -194,7 +161,7 @@ impl VaultStore {
     pub fn load_keyring(&self) -> Result<Session> {
         let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER).map_err(|_| {
             SteamhurstError::Vault(
-                "OS keyring is not available. Run `steamhurst login --no-keyring`.".to_string(),
+                "OS keyring is not available. Run `steamhurst login` again.".to_string(),
             )
         })?;
         let json = entry.get_password().map_err(|_| {
@@ -212,13 +179,13 @@ impl VaultStore {
     /// Removes local session files and removes the keyring entry when that was the backend.
     pub fn clear(&self) -> Result<()> {
         let backend = self.backend();
+        let session_file = self.session_path();
+        if session_file.exists() {
+            fs::remove_file(session_file)?;
+        }
         let vault = self.vault_path();
         if vault.exists() {
             fs::remove_file(vault)?;
-        }
-        let metadata = self.metadata_path();
-        if metadata.exists() {
-            fs::remove_file(metadata)?;
         }
         if self.keyring_enabled && backend == Some(Backend::Keyring) {
             if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER) {
@@ -283,7 +250,7 @@ mod tests {
 
     fn test_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "steamhurst-vault-{}-{}-{tag}",
+            "steamhurst-session-{}-{}-{tag}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -304,55 +271,44 @@ mod tests {
     }
 
     #[test]
-    fn encrypt_round_trip_and_hides_plaintext() {
-        let plaintext = b"refresh-token-secret";
-        let blob = encrypt_bytes(plaintext, "correct horse battery").expect("encrypt");
-        assert!(!blob
-            .windows(plaintext.len())
-            .any(|window| window == plaintext));
-        assert_eq!(
-            decrypt_bytes(&blob, "correct horse battery").expect("decrypt"),
-            plaintext
-        );
-    }
-
-    #[test]
-    fn wrong_passphrase_and_tampering_fail() {
-        let blob = encrypt_bytes(b"secret", "passphrase-one").expect("encrypt");
-        assert!(decrypt_bytes(&blob, "passphrase-two").is_err());
-        let mut tampered = blob.clone();
-        let last = tampered.len() - 1;
-        tampered[last] ^= 0x01;
-        assert!(decrypt_bytes(&tampered, "passphrase-one").is_err());
-        assert!(decrypt_bytes(b"SHV1", "passphrase-one").is_err());
-    }
-
-    #[test]
-    fn short_passphrase_is_rejected() {
-        assert!(encrypt_bytes(b"secret", "short").is_err());
-    }
-
-    #[test]
-    fn saves_and_loads_encrypted_file() {
+    fn falls_back_to_a_private_session_file() {
         let dir = test_dir("roundtrip");
         let store = VaultStore::new(&dir).without_keyring();
         let session = sample_session();
-        store
-            .save_encrypted(&session, "strong passphrase")
-            .expect("save");
-        assert_eq!(store.backend(), Some(Backend::EncryptedFile));
-        assert!(store.vault_path().is_file());
-        let on_disk = fs::read(store.vault_path()).expect("read vault");
-        assert!(!on_disk
-            .windows(b"refresh-token-secret".len())
-            .any(|window| window == b"refresh-token-secret"));
-        let loaded = store
-            .load_encrypted("strong passphrase")
-            .expect("load vault");
-        assert_eq!(loaded, session);
-        assert!(store.load_encrypted("wrong passphrase").is_err());
+        assert_eq!(store.save_best(&session).expect("save"), Backend::File);
+        assert_eq!(store.backend(), Some(Backend::File));
+        assert!(store.session_path().is_file());
+        assert_eq!(store.load_saved().expect("load").expect("session"), session);
         store.clear().expect("clear");
         assert_eq!(store.backend(), None);
+        assert!(!store.session_path().exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn removes_the_old_vault_file_on_save_and_clear() {
+        let dir = test_dir("legacy");
+        let store = VaultStore::new(&dir).without_keyring();
+        fs::create_dir_all(&dir).expect("dir");
+        fs::write(store.vault_path(), b"old encrypted vault").expect("write legacy vault");
+        assert_eq!(store.backend(), None);
+        store.save_file(&sample_session()).expect("save");
+        assert!(!store.vault_path().exists());
+
+        fs::write(store.vault_path(), b"old encrypted vault").expect("write legacy vault");
+        store.clear().expect("clear");
+        assert!(!store.vault_path().exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_a_damaged_session_file() {
+        let dir = test_dir("damaged");
+        let store = VaultStore::new(&dir).without_keyring();
+        fs::create_dir_all(&dir).expect("dir");
+        fs::write(store.session_path(), b"not json").expect("write");
+        assert_eq!(store.backend(), None);
+        assert!(store.load_file().is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 }

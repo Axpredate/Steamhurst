@@ -8,7 +8,7 @@ public.
 | Phase | Goal | Status |
 |---|---|---|
 | P0 | Foundation: Rust CLI, local folders, doctor, redaction, tests and CI | Complete |
-| P1 | Steam account login, token vault and library list | Implemented; live account test pending |
+| P1 | Steam account login, saved login storage and library list | Implemented; live account test pending |
 | P2 | Card farming and playtime idling | Implemented; live account test pending |
 | P3 | Achievements with explicit approval | Implemented; live account test pending |
 | P4 | Cross-platform releases for PC and Linux ARM64 | Implemented; v0.1.0 published |
@@ -40,8 +40,8 @@ doctor creates only its own data/config folders; no network or account code is p
 - QR login by default, shown as a terminal QR code and link for the Steam mobile app.
 - Password login is optional. Steam Guard supports email codes, mobile authenticator codes and
   mobile/email approval. The password stays in memory only and is never saved.
-- Token vault: OS keyring when available, or an encrypted file with a passphrase. The file uses
-  Argon2id key derivation and XChaCha20-Poly1305. Raw tokens never appear in logs or errors.
+- Saved login: OS keyring when available, or a private `session.json` file readable only by
+  the current user. Raw tokens never appear in logs or errors.
 - `steamhurst login`, `steamhurst status`, `steamhurst library [--json]`,
   `steamhurst logout`.
 - Library loading reads Steam licenses, PICS package info and app info, keeps apps of type

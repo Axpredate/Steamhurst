@@ -22,7 +22,7 @@ fn xdg_dir(variable: &str, fallback: impl FnOnce() -> PathBuf) -> PathBuf {
         .unwrap_or_else(fallback)
 }
 
-/// Folder for the local database, logs and encrypted token vault.
+/// Folder for the local database, logs and saved Steam login.
 pub fn data_dir() -> PathBuf {
     if let Some(path) = env_path("STEAMHURST_DATA_DIR") {
         return path;

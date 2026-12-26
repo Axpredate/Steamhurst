@@ -22,7 +22,7 @@ src/
   redact.rs    URL credential and control-character redaction
   error.rs     typed errors
   session.rs   saved account session data; Debug redacts secrets
-  vault.rs     Argon2id + XChaCha20-Poly1305 file vault and OS keyring adapter
+  vault.rs     OS keyring adapter and user-only session file fallback
   model.rs     provider-neutral Game and ClientKind types
   provider.rs  GameProvider trait and ProviderRegistry (Steam is the first provider)
   policy.rs    pure fail-safe selection: blacklist, whitelist, refund guard, drop checks
@@ -74,15 +74,16 @@ tests/
 Linux x64, Linux ARM64 and Windows x64 (MinGW), smoke-tests `doctor --json` on Linux x64 and
 Linux ARM64 (QEMU), and packages archives with `SHA256SUMS`. Only a `v*` tag run publishes a
 GitHub release with the workflow token. A manual run uploads build artifacts only.
-- `argon2`, `chacha20poly1305`, `getrandom` and `zeroize` protect the local token vault.
-- `keyring` uses the OS keyring when it is available.
+- `getrandom` and `zeroize` support random idle gaps and secret cleanup in memory.
+- `keyring` stores the Steam login and the API key in the OS keyring when it is available.
 - `qrcode` renders the Steam QR login link in the terminal.
 
 ## Data flow
 
 1. CLI reads settings from the config folder.
 2. `login` starts a QR or password session with Steam. Steam Guard is handled in the terminal.
-3. The refresh token is saved in the OS keyring or in an encrypted vault file.
+3. The refresh token is saved in the OS keyring, or in `session.json` with user-only permissions
+   when the keyring is missing.
 4. `status` reads the saved token, logs on to Steam and confirms the account.
 5. `library` logs on, waits for the license list, requests PICS package info to find app IDs,
    requests PICS app info for names, keeps `game` entries and sorts them.
@@ -116,8 +117,9 @@ GitHub release with the workflow token. A manual run uploads build artifacts onl
 
 ## Storage
 
-- Data folder: local `vault.bin` or `session.json`, `idle_state.json`, `idle_stop.flag`,
-  `idle_history.jsonl` and `artwork/` copies of Steam cache images. Idle files contain no tokens.
+- Data folder: local `session.json`, `idle_state.json`, `idle_stop.flag`, `idle_history.jsonl`
+  and `artwork/` copies of Steam cache images. Idle files contain no tokens. With a keyring,
+  `session.json` holds labels only; without one, it also holds the session.
 - Config folder: `settings.json` with app lists and idle defaults; it contains no secrets. The
   Steam Web API key lives in the OS keyring or `STEAMHURST_STEAM_API_KEY`.
 - Environment overrides: `STEAMHURST_DATA_DIR`, `STEAMHURST_CONFIG_DIR`.

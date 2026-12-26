@@ -1,4 +1,4 @@
-//! Local environment checks. This module never contacts Steam and never reads a token vault.
+//! Local environment checks. This module never contacts Steam and never reads a saved login.
 
 use std::fs;
 use std::path::Path;

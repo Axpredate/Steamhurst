@@ -39,12 +39,15 @@
 - **Decision:** Data and config live in the OS user folders and never in the repository.
   `STEAMHURST_DATA_DIR` and `STEAMHURST_CONFIG_DIR` override them for tests and portable use.
 
-## TD-005 - Encrypted token vault with passphrase fallback
+## TD-005 - Saved login in the OS keyring with a private file fallback
 
-- **Status:** Accepted and implemented (P1)
+- **Status:** Accepted and implemented (P1); passphrase vault removed
 - **Decision:** Store only refresh tokens and optional Steam Guard machine tokens. Try the OS
-  keyring first. If it is missing, or with `--no-keyring`, use a local file encrypted with
-  Argon2id and XChaCha20-Poly1305 with a user passphrase. Never save the Steam password.
+  keyring first. If it is missing, save the session in `session.json` in the data folder with
+  user-only permissions (0600 on Unix), without a passphrase. The passphrase vault was removed
+  because it asked for a password on every start on devices without a keyring and did not
+  protect the token from other programs running as the same user. Never save the Steam
+  password. Old `vault.bin` files are removed on the next save or logout.
 
 ## TD-006 - No telemetry and no remote project server
 
@@ -128,7 +131,7 @@
   (`<appid>/<name>` and `<appid>/<content hash>/<name>`). No art downloads.
 - **Idling:** The UI spawns the normal `steamhurst idle start --explicit` child process and
   reads `idle_state.json`. The UI sends the unlocked session JSON on the child's stdin with
-  `STEAMHURST_SESSION_STDIN=1`, so an encrypted vault does not prompt again. Child stderr goes
+  `STEAMHURST_SESSION_STDIN=1`, so the child does not read the saved login again. Child stderr goes
   to `idle_child.log` in the data folder. Closing the window leaves a running session alone.
 
 ## TD-013 - Safety fail-safes and the provider boundary

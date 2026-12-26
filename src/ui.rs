@@ -112,17 +112,10 @@ struct App {
     page: Page,
     session: Option<Session>,
     login_notice: String,
-    needs_passphrase: bool,
-    passphrase: String,
-    focus_vault_field: bool,
     qr_rx: Option<Receiver<LoginMessage>>,
     qr_url: Option<String>,
     qr_status: String,
     local_accounts: Vec<steam_local::LocalAccount>,
-    pending_session: Option<Session>,
-    new_passphrase: String,
-    new_passphrase_repeat: String,
-    save_notice: String,
     auto_refresh: bool,
     api_key_present: bool,
     api_key_input: String,
@@ -169,9 +162,6 @@ impl App {
             page: Page::Home,
             session: None,
             login_notice: String::new(),
-            needs_passphrase: false,
-            passphrase: String::new(),
-            focus_vault_field: false,
             qr_rx: None,
             qr_url: None,
             qr_status: String::new(),
@@ -180,10 +170,6 @@ impl App {
             } else {
                 Vec::new()
             },
-            pending_session: None,
-            new_passphrase: String::new(),
-            new_passphrase_repeat: String::new(),
-            save_notice: String::new(),
             auto_refresh: false,
             api_key_present: drops::api_key_status() != drops::ApiKeyStatus::Missing,
             api_key_input: String::new(),
@@ -218,10 +204,13 @@ impl App {
 
     fn try_load_session(&mut self) {
         let store = VaultStore::new(self.data_dir.clone());
-        match store.backend() {
-            None => {
+        match store.load_saved() {
+            Ok(Some(session)) => {
+                self.session = Some(session);
+                self.login_notice.clear();
+            }
+            Ok(None) => {
                 self.session = None;
-                self.needs_passphrase = false;
                 self.login_notice = if cfg!(any(windows, target_os = "linux")) {
                     "No saved Steam login. Use your Steam account on this PC, or sign in with the Steam mobile app."
                         .to_string()
@@ -229,39 +218,9 @@ impl App {
                     "No saved Steam login. Sign in below with the Steam mobile app.".to_string()
                 };
             }
-            Some(Backend::Keyring) => match store.load_keyring() {
-                Ok(session) => {
-                    self.session = Some(session);
-                    self.needs_passphrase = false;
-                    self.login_notice.clear();
-                }
-                Err(error) => {
-                    self.login_notice = error.to_string();
-                }
-            },
-            Some(Backend::EncryptedFile) => {
-                self.session = None;
-                self.needs_passphrase = true;
-                self.focus_vault_field = true;
-                self.login_notice =
-                    "This login is in an encrypted vault. Enter the vault passphrase to unlock it."
-                        .to_string();
-            }
-        }
-    }
-
-    fn unlock_vault(&mut self) {
-        let store = VaultStore::new(self.data_dir.clone());
-        match store.load_encrypted(self.passphrase.trim()) {
-            Ok(session) => {
-                self.session = Some(session);
-                self.needs_passphrase = false;
-                self.passphrase.clear();
-                self.login_notice.clear();
-            }
             Err(error) => {
+                self.session = None;
                 self.login_notice = error.to_string();
-                self.focus_vault_field = true;
             }
         }
     }
@@ -274,9 +233,7 @@ impl App {
 
     fn begin_qr_login(&mut self, ctx: &egui::Context) {
         self.cancel_login();
-        self.pending_session = None;
         self.login_notice.clear();
-        self.save_notice.clear();
         let (tx, rx) = mpsc::channel();
         self.qr_rx = Some(rx);
         self.qr_status = "Requesting a sign-in code from Steam...".to_string();
@@ -341,23 +298,15 @@ impl App {
 
     fn accept_session(&mut self, session: Session, ctx: &egui::Context) {
         let store = VaultStore::new(self.data_dir.clone());
-        match store.save_keyring(&session) {
-            Ok(true) => {
-                self.session = Some(session);
-                self.pending_session = None;
-                self.login_notice.clear();
-                self.qr_status.clear();
-                self.qr_rx = None;
-                self.qr_url = None;
-                self.page = Page::Home;
+        match store.save_best(&session) {
+            Ok(Backend::Keyring) => {
+                self.finish_sign_in(session, ctx);
                 self.status = "Signed in. Reading library and card drops...".to_string();
-                self.refresh(ctx);
             }
-            Ok(false) => {
-                self.pending_session = Some(session);
-                self.focus_vault_field = true;
-                self.save_notice =
-                    "The OS keyring is not available. Set a vault passphrase to save this login on this computer."
+            Ok(Backend::File) => {
+                self.finish_sign_in(session, ctx);
+                self.status =
+                    "Signed in. Login saved in a private file. Reading library and card drops..."
                         .to_string();
             }
             Err(error) => {
@@ -366,36 +315,14 @@ impl App {
         }
     }
 
-    fn save_pending_session(&mut self, ctx: &egui::Context) {
-        let Some(session) = self.pending_session.clone() else {
-            return;
-        };
-        let pass = self.new_passphrase.clone();
-        if pass.chars().count() < 8 {
-            self.save_notice = "Passphrase must have at least 8 characters.".to_string();
-            self.focus_vault_field = true;
-            return;
-        }
-        if pass != self.new_passphrase_repeat {
-            self.save_notice = "Passphrases do not match.".to_string();
-            self.focus_vault_field = true;
-            return;
-        }
-        let store = VaultStore::new(self.data_dir.clone());
-        match store.save_encrypted(&session, &pass) {
-            Ok(()) => {
-                self.pending_session = None;
-                self.new_passphrase.clear();
-                self.new_passphrase_repeat.clear();
-                self.save_notice.clear();
-                self.login_notice.clear();
-                self.session = Some(session);
-                self.page = Page::Home;
-                self.status = "Signed in. Reading library and card drops...".to_string();
-                self.refresh(ctx);
-            }
-            Err(error) => self.save_notice = error.to_string(),
-        }
+    fn finish_sign_in(&mut self, session: Session, ctx: &egui::Context) {
+        self.session = Some(session);
+        self.login_notice.clear();
+        self.qr_status.clear();
+        self.qr_rx = None;
+        self.qr_url = None;
+        self.page = Page::Home;
+        self.refresh(ctx);
     }
 
     fn refresh(&mut self, ctx: &egui::Context) {
@@ -582,8 +509,8 @@ impl App {
                 command.arg("--duration-minutes").arg(minutes.to_string());
             }
         }
-        // Pass the unlocked session on stdin so the child does not ask for the vault
-        // passphrase again. Keep its error output in a log file for the window status.
+        // Pass the unlocked session on stdin so the child does not read the saved login
+        // again. Keep its error output in a log file for the window status.
         let log = fs::create_dir_all(&self.data_dir)
             .ok()
             .and_then(|_| fs::File::create(self.data_dir.join(IDLE_LOG_FILE)).ok());
@@ -1843,10 +1770,8 @@ impl App {
     }
 
     fn draw_login(&mut self, ctx: &egui::Context) {
-        let mut unlock = false;
         let mut begin_qr = false;
         let mut cancel = false;
-        let mut save_pending = false;
         let mut local_login: Option<usize> = None;
         let mut rescan_local = false;
         egui::CentralPanel::default()
@@ -1877,81 +1802,7 @@ impl App {
                         .inner_margin(egui::Margin::same(20.0))
                         .show(ui, |ui| {
                             ui.set_max_width(500.0);
-                            if self.pending_session.is_some() {
-                                ui.label(RichText::new("Save your Steam login").size(18.0).strong().color(TEXT));
-                                ui.add_space(6.0);
-                                ui.label(RichText::new(&self.save_notice).size(12.0).color(WARN));
-                                ui.add_space(8.0);
-                                                let first = ui.add(
-                                    egui::TextEdit::singleline(&mut self.new_passphrase)
-                                        .password(true)
-                                        .hint_text("New vault passphrase (at least 8 characters)")
-                                        .desired_width(320.0),
-                                );
-                                ui.add_space(6.0);
-                                let repeat = ui.add(
-                                    egui::TextEdit::singleline(&mut self.new_passphrase_repeat)
-                                        .password(true)
-                                        .hint_text("Repeat passphrase")
-                                        .desired_width(320.0),
-                                );
-                                if self.focus_vault_field {
-                                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                                    first.request_focus();
-                                    self.focus_vault_field = false;
-                                } else if first.lost_focus()
-                                    && ui.input(|input| input.key_pressed(egui::Key::Enter))
-                                {
-                                    repeat.request_focus();
-                                }
-                                let repeat_enter = repeat.lost_focus()
-                                    && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                                ui.add_space(10.0);
-                                if repeat_enter
-                                    || ui
-                                    .add(
-                                        egui::Button::new(RichText::new("Save login").color(Color32::from_rgb(8, 20, 20)))
-                                            .fill(ACCENT)
-                                            .rounding(Rounding::same(8.0)),
-                                    )
-                                    .clicked()
-                                {
-                                    save_pending = true;
-                                }
-                            } else if self.needs_passphrase {
-                                ui.label(RichText::new("Unlock saved login").size(18.0).strong().color(TEXT));
-                                ui.add_space(8.0);
-                                ui.label(
-                                    RichText::new("Your session is stored in an encrypted vault file. Enter its passphrase.")
-                                        .size(13.0)
-                                        .color(MUTED),
-                                );
-                                ui.add_space(10.0);
-                                let field = ui.add(
-                                    egui::TextEdit::singleline(&mut self.passphrase)
-                                        .password(true)
-                                        .hint_text("Vault passphrase")
-                                        .desired_width(320.0),
-                                );
-                                if self.focus_vault_field {
-                                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                                    field.request_focus();
-                                    self.focus_vault_field = false;
-                                }
-                                let enter = field.lost_focus()
-                                    && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                                if enter
-                                    || ui
-                                        .add(
-                                            egui::Button::new(RichText::new("Unlock").color(Color32::from_rgb(8, 20, 20)))
-                                                .fill(ACCENT)
-                                                .rounding(Rounding::same(8.0)),
-                                        )
-                                        .clicked()
-                                {
-                                    unlock = true;
-                                }
-                            } else if self.qr_rx.is_some() || self.qr_url.is_some() {
+                            if self.qr_rx.is_some() || self.qr_url.is_some() {
                                 ui.label(RichText::new("Sign in with Steam").size(18.0).strong().color(TEXT));
                                 ui.add_space(6.0);
                                 ui.label(RichText::new(&self.qr_status).size(13.0).color(MUTED));
@@ -2091,20 +1942,11 @@ impl App {
                     }
                 });
             });
-        if unlock {
-            self.unlock_vault();
-            if self.session.is_some() {
-                self.refresh(ctx);
-            }
-        }
         if begin_qr {
             self.begin_qr_login(ctx);
         }
         if cancel {
             self.cancel_login();
-        }
-        if save_pending {
-            self.save_pending_session(ctx);
         }
         if rescan_local {
             self.local_accounts = if cfg!(any(windows, target_os = "linux")) {
@@ -2365,8 +2207,6 @@ impl App {
                     self.games.clear();
                     self.preview = None;
                     self.warnings.clear();
-                    self.needs_passphrase = false;
-                    self.pending_session = None;
                     self.cancel_login();
                     self.local_accounts = if cfg!(any(windows, target_os = "linux")) {
                         steam_local::accounts()

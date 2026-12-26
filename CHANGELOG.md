@@ -2,6 +2,19 @@
 
 All notable changes to Steamhurst are recorded here.
 
+## [Unreleased]
+
+### Changed - no vault passphrase; the window saves the login on its own
+
+- Removed the vault passphrase setup and unlock screens from the window and the command line,
+  and removed the `login --no-keyring` option. When the OS keyring is available (Windows),
+  nothing changes.
+- When the OS keyring is missing (for example on DroidDeck), the login is saved in
+  `session.json` in the data folder with user-only permissions (0600 on Linux), with no
+  password prompt. An old encrypted `vault.bin` is no longer read and is removed on the next
+  save or logout; sign in once again after the update.
+- Removed the `argon2` and `chacha20poly1305` dependencies; the passphrase vault is gone.
+
 ## [0.2.6] - 2026-12-26
 
 ### Fixed - game covers on newer Steam, and idling from the window with a vault login

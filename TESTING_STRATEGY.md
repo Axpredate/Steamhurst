@@ -15,9 +15,9 @@
 - `redact.rs`: URL credential masking, multiple URLs, control characters.
 - `paths.rs`: default folders are absolute.
 - `session.rs`: secret redaction in `Debug`; version and empty-token checks.
-- `vault.rs`: encrypt/decrypt round trip, plaintext not present in file, wrong passphrase,
-  tampering, short passphrase rejection, file save/load/clear using a temporary folder and
-  no keyring access.
+- `vault.rs`: save through `save_best` falls back to a private file when the keyring is off,
+  load returns the same session, clear removes files, old `vault.bin` is removed on save and
+  clear, and a damaged `session.json` is rejected. Uses a temporary folder and no keyring.
 - `library.rs`: package `appids` extraction for string, numeric and nested forms; game type
   filter; sorting and deduplication.
 - `idle.rs`: plan validation and deduplication, card rotation order and jitter bounds, playtime
@@ -57,7 +57,7 @@ cargo run --locked -- doctor --json
   connection, including one network loss if possible.
 - `achievements list` on a real account and one safe interactive unlock path. Check that a
   blocked anti-cheat game fails before confirmation.
-- Windows, Linux and Linux ARM64 runs with a real keyring or passphrase vault.
+- Windows, Linux and Linux ARM64 runs with a real OS keyring or the private session file.
 
 A manual check should confirm that `steamhurst login` prints a QR code, `status` reports the
 account, `library` lists owned games, idling clears the playing status on stop, and achievement

@@ -10,9 +10,9 @@ use crate::error::{Result, SteamhurstError};
 
 pub const SESSION_VERSION: u8 = 1;
 
-/// Tells `steamhurst` to read the session JSON from standard input instead of the vault.
-/// The desktop window sets it for the idle child process, so an encrypted vault does not
-/// ask for the passphrase again on a closed input.
+/// Tells `steamhurst` to read the session JSON from standard input instead of the saved login.
+/// The desktop window sets it for the idle child process, so the child does not read the
+/// saved login again.
 pub const SESSION_STDIN_ENV: &str = "STEAMHURST_SESSION_STDIN";
 
 /// Saved account session. The refresh token lets later commands sign in without a password.

@@ -9,7 +9,7 @@ pub enum SteamhurstError {
     Json(#[from] serde_json::Error),
     #[error("Not logged in. Run `steamhurst login` first.")]
     NotLoggedIn,
-    #[error("Token vault error: {0}")]
+    #[error("Saved login error: {0}")]
     Vault(String),
     #[error("Login error: {0}")]
     Login(String),

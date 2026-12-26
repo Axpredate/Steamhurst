@@ -53,8 +53,7 @@ APPIMAGE_EXTRACT_AND_RUN=1 ./steamhurst-linux-arm64.AppImage
 
 ```sh
 steamhurst login                     # QR login (recommended); scans with the Steam mobile app
-steamhurst login --local             # use the Steam account signed in on this PC (Windows)
-steamhurst login --no-keyring        # QR login, save token in an encrypted vault file
+steamhurst login --local             # use the Steam account signed in on this PC (Windows and Linux)
 steamhurst login --password          # account name, password and Steam Guard
 steamhurst status [--json]           # check the saved token with a live Steam connection
 steamhurst library [--json]          # list owned games, sorted by name
@@ -103,9 +102,9 @@ reads the game list with your Steam Web API key instead: add it in **Settings** 
 
 - Steamhurst tries the OS keyring first: Windows Credential Manager, macOS Keychain or Linux
   Secret Service.
-- If the keyring is missing (for example on a portable Linux runtime), Steamhurst uses a local
-  encrypted vault file with a passphrase. The file uses Argon2id and XChaCha20-Poly1305.
-- Use `steamhurst login --no-keyring` to force the encrypted file vault.
+- If the keyring is missing (for example on a portable Linux runtime), Steamhurst saves the
+  login in `session.json` in the data folder, readable only by the current user. No passphrase
+  is asked.
 
 ### Idling
 
@@ -168,14 +167,14 @@ has three pages in a left sidebar:
   code.
 - Sign-in inside the window with QR: press **Show QR code**, scan it with the Steam mobile app
   (Steam Guard > Sign in with QR code), and approve the sign-in. The token is saved in the OS
-  keyring. When the keyring is missing, the window asks for a vault passphrase instead.
+  keyring. When the keyring is missing, the window saves the login in a private file instead.
 - A bottom status bar shows the latest message, and a Refresh button sits in the top bar.
-- An existing session from the OS keyring or the encrypted vault loads at start and the
+- An existing session from the OS keyring or the private file loads at start and the
   library refreshes on its own.
 
 The UI starts idling as the normal `steamhurst idle start --explicit` child process, so state,
 stop and history stay in one place. The window passes its unlocked login to the child on its
-input, so a login in the encrypted vault does not ask for the passphrase again. Closing the
+input, so the child does not read the saved login again. Closing the
 window does not stop a running session; use Stop or `steamhurst idle stop`. The desktop app was compile-checked and tested offline only;
 interactive use and the look need a manual check on a real screen.
 

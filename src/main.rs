@@ -41,10 +41,7 @@ enum Commands {
         /// Steam account name for password login.
         #[arg(long)]
         account: Option<String>,
-        /// Do not use the OS keyring. Use an encrypted vault file with a passphrase.
-        #[arg(long)]
-        no_keyring: bool,
-        /// Use the Steam account signed in on this PC (Windows only). No QR code needed.
+        /// Use the Steam account signed in on this PC (Windows and Linux). No QR code needed.
         #[arg(long)]
         local: bool,
     },
@@ -227,44 +224,14 @@ fn print_doctor(report: &doctor::DoctorReport, json: bool) -> ExitCode {
     }
 }
 
-fn prompt_passphrase(prompt: &str) -> Result<Zeroizing<String>> {
-    let passphrase =
-        Zeroizing::new(rpassword::prompt_password(prompt).map_err(|error| {
-            SteamhurstError::Vault(format!("could not read passphrase: {error}"))
-        })?);
-    Ok(passphrase)
-}
-
-fn save_session(
-    store: &VaultStore,
-    session: &steamhurst::session::Session,
-    no_keyring: bool,
-) -> Result<()> {
-    if !no_keyring && store.save_keyring(session)? {
-        println!("Token saved in the OS keyring.");
-        return Ok(());
+fn save_session(store: &VaultStore, session: &steamhurst::session::Session) -> Result<()> {
+    match store.save_best(session)? {
+        Backend::Keyring => println!("Token saved in the OS keyring."),
+        Backend::File => println!(
+            "OS keyring is not available. Token saved in a private file: {}",
+            store.session_path().display()
+        ),
     }
-    if !no_keyring {
-        println!("OS keyring is not available. Using an encrypted vault file.");
-    }
-    let passphrase = loop {
-        let first = prompt_passphrase("New vault passphrase (at least 8 characters): ")?;
-        if first.chars().count() < 8 {
-            eprintln!("Passphrase must have at least 8 characters.");
-            continue;
-        }
-        let second = prompt_passphrase("Repeat vault passphrase: ")?;
-        if *first != *second {
-            eprintln!("Passphrases do not match.");
-            continue;
-        }
-        break first;
-    };
-    store.save_encrypted(session, &passphrase)?;
-    println!(
-        "Token saved in encrypted vault: {}",
-        store.vault_path().display()
-    );
     Ok(())
 }
 
@@ -282,13 +249,9 @@ fn load_session(store: &VaultStore) -> Result<steamhurst::session::Session> {
         session.validate()?;
         return Ok(session);
     }
-    match store.backend() {
+    match store.load_saved()? {
+        Some(session) => Ok(session),
         None => Err(SteamhurstError::NotLoggedIn),
-        Some(Backend::Keyring) => store.load_keyring(),
-        Some(Backend::EncryptedFile) => {
-            let passphrase = prompt_passphrase("Vault passphrase: ")?;
-            store.load_encrypted(&passphrase)
-        }
     }
 }
 
@@ -396,7 +359,6 @@ async fn run(command: Commands) -> Result<ExitCode> {
         Commands::Login {
             password,
             account,
-            no_keyring,
             local,
         } => {
             let session = if local {
@@ -407,7 +369,7 @@ async fn run(command: Commands) -> Result<ExitCode> {
                 steam::login_with_qr().await?
             };
             let store = VaultStore::new(paths::data_dir());
-            save_session(&store, &session, no_keyring)?;
+            save_session(&store, &session)?;
             if session.steam_id.is_empty() {
                 println!("Logged in as {}.", session.account_name);
             } else {

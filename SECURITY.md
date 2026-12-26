@@ -11,7 +11,8 @@ accepts this risk. Steamhurst must reduce avoidable risk:
 
 - Never store passwords in plaintext.
 - Prefer QR login. A password, when entered, stays in memory only.
-- Store only refresh tokens and optional Steam Guard machine tokens, encrypted at rest.
+- Store only refresh tokens and optional Steam Guard machine tokens, in the OS keyring or in a
+  user-only file.
 - Never print tokens, cookies, passwords or full auth URLs. The QR challenge URL is shown to
   the user for login and is not a saved secret.
 - Never send telemetry or account data to a project server. There is no project server.
@@ -21,21 +22,20 @@ accepts this risk. Steamhurst must reduce avoidable risk:
 - Pace requests and back off on errors; never loop tightly after a failure.
 - Stop cleanly so Steam no longer shows the account as playing.
 
-## Token vault (implemented)
+## Token storage (implemented)
 
 - Steamhurst first tries the OS keyring: Windows Credential Manager, macOS Keychain or Linux
   Secret Service.
-- If the keyring is unavailable, or when the user passes `--no-keyring`, Steamhurst writes
-  `vault.bin` in the data folder. A user passphrase (at least 8 characters) is stretched with
-  Argon2id (default parameters: 19 MiB, 2 passes, 1 lane) and used with XChaCha20-Poly1305.
-- The vault file contains a `SHV1` header, a random 16-byte salt, a random 24-byte nonce and
-  authenticated ciphertext. A wrong passphrase and a damaged file give the same error.
-- Vault and session files get user-only permissions where the OS supports them. Copies of the
-  derived key are zeroed after use.
-- The vault never contains the Steam password. Session `Debug` output redacts both token fields.
+- If the keyring is unavailable, Steamhurst saves the session in `session.json` in the data
+  folder without a passphrase. The file gets user-only permissions (0600) where the OS supports
+  them. On a shared computer where other people can sign in as the same user, they could read
+  this file and use the saved Steam login.
+- The saved login never contains the Steam password. Session `Debug` output redacts both token
+  fields.
 - Keyring mode stores the session JSON in the keyring and a small `session.json` file with only
   the backend name, account name and Steam ID. `logout` removes both.
-- Failed keyring calls fall back to the encrypted vault file.
+- An old encrypted `vault.bin` from older versions is not read any more and is removed on the
+  next save or logout. Sign in again after the update.
 
 ## Idling (implemented)
 
@@ -56,8 +56,8 @@ accepts this risk. Steamhurst must reduce avoidable risk:
   logs or errors. Request errors strip the URL so query keys cannot leak.
 - `settings.json` holds app ID lists and idle defaults only. Extracted artwork is copied from
   the local Steam cache to the data folder; nothing is downloaded for art.
-- The desktop UI keeps the session in memory only. An encrypted vault session needs its
-  passphrase in the unlock screen. The page never displays or logs tokens.
+- The desktop UI keeps the session in memory and loads the saved login at start when one
+  exists. The page never displays or logs tokens.
 - The UI starts idling through the normal `idle start --explicit` child process. Interactive
   users see refund-risk marks and can whitelist or blacklist games; `--explicit` is an explicit
   choice to skip the automatic filter for that run.
