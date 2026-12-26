@@ -2,7 +2,7 @@
 
 All notable changes to Steamhurst are recorded here.
 
-## [Unreleased]
+## [0.2.7] - 2026-12-26
 
 ### Changed - no vault passphrase; the window saves the login on its own
 
